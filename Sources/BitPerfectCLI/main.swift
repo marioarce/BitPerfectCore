@@ -1,5 +1,6 @@
 import Foundation
 import BitPerfectCore
+import AVFoundation
 
 @main
 struct BitPerfectCLI {
@@ -35,6 +36,13 @@ struct BitPerfectCLI {
                     return
                 }
                 try await testSampleRate(sampleRate)
+            case "play":
+                guard arguments.count > 2 else {
+                    print("Error: Audio file path required")
+                    print("Usage: BitPerfectCLI play <file-path>")
+                    return
+                }
+                try await playAudio(arguments[2])
             case "default":
                 try await showDefaultDevice()
             case "help", "--help", "-h":
@@ -62,6 +70,7 @@ struct BitPerfectCLI {
             devices, list              List all audio devices
             info <device>              Show detailed device information
             test-samplerate <rate>     Test sample rate configuration
+            play <file>                Play an audio file (WAV, AIFF)
             default                    Show default output device
             help                       Show this help message
             version                    Show version information
@@ -70,14 +79,80 @@ struct BitPerfectCLI {
             BitPerfectCLI devices
             BitPerfectCLI info "Built-in Output"
             BitPerfectCLI test-samplerate 96000
+            BitPerfectCLI play /path/to/audio.wav
             BitPerfectCLI default
         """)
     }
     
     static func printVersion() {
-        print("BitPerfectCLI v0.1.0")
-        print("BitPerfectCore - Phase 1: Core Audio Foundation")
+        print("BitPerfectCLI v0.2.0")
+        print("BitPerfectCore - Phase 2: Bit-Perfect Engine")
         print("Part of the Perfecta ecosystem")
+    }
+    
+    static func playAudio(_ path: String) async throws {
+        print("🎵 Playing Audio File\n")
+        
+        let url = URL(fileURLWithPath: path)
+        
+        guard FileManager.default.fileExists(atPath: path) else {
+            print("Error: File not found at path: \(path)")
+            return
+        }
+        
+        print("File: \(url.lastPathComponent)")
+        print("Path: \(path)\n")
+        
+        let engine = BitPerfectEngine()
+        
+        let manager = AudioDeviceManager()
+        let device = try manager.defaultOutputDevice()
+        
+        print("Using Device: \(device.name)")
+        print("Manufacturer: \(device.manufacturer)")
+        
+        let file = try AVAudioFile(forReading: url)
+        let format = file.fileFormat
+        
+        print("\nAudio Format:")
+        print("  Sample Rate: \(formatSampleRate(format.sampleRate))")
+        print("  Bit Depth: \(format.streamDescription.pointee.mBitsPerChannel)-bit")
+        print("  Channels: \(format.channelCount)")
+        print("  Duration: \(formatDuration(Double(file.length) / format.sampleRate))")
+        
+        let sampleRateManager = SampleRateManager()
+        let currentRate = try sampleRateManager.getCurrentSampleRate(device: device)
+        print("\nDevice Sample Rate: \(formatSampleRate(currentRate))")
+        
+        if abs(currentRate - format.sampleRate) > 0.1 {
+            print("⚠️  Configuring device to match file sample rate...")
+            try sampleRateManager.matchDeviceRate(device: device, to: format.sampleRate)
+            let newRate = try sampleRateManager.getCurrentSampleRate(device: device)
+            print("✓ Device configured to \(formatSampleRate(newRate))")
+        } else {
+            print("✓ Sample rates match")
+        }
+        
+        print("\n▶️  Starting playback...")
+        print("Press Ctrl+C to stop\n")
+        
+        try await engine.play(url: url, useExclusiveMode: true)
+        
+        if engine.isExclusiveMode {
+            print("✓ Exclusive mode enabled (bit-perfect)")
+        } else {
+            print("⚠️  Exclusive mode not available (shared mode)")
+        }
+        
+        try await Task.sleep(nanoseconds: UInt64(Double(file.length) / format.sampleRate * 1_000_000_000))
+        
+        print("\n✓ Playback complete")
+    }
+    
+    static func formatDuration(_ seconds: Double) -> String {
+        let minutes = Int(seconds) / 60
+        let secs = Int(seconds) % 60
+        return String(format: "%d:%02d", minutes, secs)
     }
     
     static func listDevices() async throws {
