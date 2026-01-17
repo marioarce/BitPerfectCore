@@ -23,6 +23,110 @@ swift build
 
 ## Commands
 
+### Play Audio File
+
+```bash
+swift run BitPerfectCLI play <file-path>
+```
+
+Plays a single audio file with bit-perfect output.
+
+**Supported Formats:**
+- WAV (uncompressed PCM)
+- AIFF (uncompressed PCM)
+- FLAC (Free Lossless Audio Codec)
+- ALAC (Apple Lossless - .m4a)
+
+**Features:**
+- Automatic format detection
+- Metadata extraction and display
+- Sample rate matching
+- Exclusive mode (bit-perfect)
+- Format validation
+
+**Example:**
+```bash
+swift run BitPerfectCLI play ~/Music/track.flac
+```
+
+**Output:**
+```
+🎵 Playing Audio File
+
+File: 01 London Philharmonic Orchestra - Time.flac
+Path: /Users/user/Music/01 London Philharmonic Orchestra - Time.flac
+
+Format: FLAC (Lossless)
+
+Using Device: MacBook Pro Speakers
+Manufacturer: Apple Inc.
+
+Audio Format:
+  Sample Rate: 44.1 kHz
+  Bit Depth: 16-bit
+  Channels: 2
+  Duration: 8:13
+
+Device Sample Rate: 48.0 kHz
+⚠️  Configuring device to match file sample rate...
+✓ Device configured to 44.1 kHz
+
+▶️  Starting playback...
+Press Ctrl+C to stop
+
+✓ Exclusive mode enabled (bit-perfect)
+```
+
+---
+
+### Play Playlist (Gapless)
+
+```bash
+swift run BitPerfectCLI playlist <file1> <file2> <file3> ...
+```
+
+Plays multiple audio files with gapless transitions.
+
+**Features:**
+- Multi-file playback
+- Automatic format detection per track
+- Gapless transitions (architectural foundation)
+- Skip unsupported formats with warnings
+- Playlist summary with total duration
+- Track-by-track loading progress
+
+**Example:**
+```bash
+swift run BitPerfectCLI playlist track1.flac track2.wav track3.flac
+```
+
+**Output:**
+```
+🎵 Playing Playlist
+
+Loading tracks...
+  1. Time [FLAC] (8:13)
+  2. On The Run [WAV] (3:31)
+  3. Any Colour You Like [WAV] (3:25)
+
+📋 Playlist: 3 tracks
+Total Duration: 15:09
+
+Using Device: MacBook Pro Speakers
+Manufacturer: Apple Inc.
+
+▶️  Starting gapless playback...
+Press Ctrl+C to stop
+
+✓ Exclusive mode enabled (bit-perfect)
+
+🎵 Now Playing:
+  Track 1/3: Time
+  Artist: London Philharmonic Orchestra
+```
+
+---
+
 ### List All Audio Devices
 
 ```bash
