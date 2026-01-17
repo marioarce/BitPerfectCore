@@ -55,7 +55,7 @@ BitPerfectCore provides a high-level Swift API for bit-perfect audio playback wh
 
 ## Requirements
 
-- macOS 13.0+ (Ventura)
+- macOS 10.15+ (Catalina)
 - Xcode 15.0+
 - Swift 5.9+
 - Apple Silicon or Intel Mac

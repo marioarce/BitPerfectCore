@@ -250,7 +250,7 @@ Create a robust, professional-grade audio engine that provides true bit-perfect 
 
 **Core Dependencies:**
 - Swift 5.9+
-- macOS 13.0+ (Ventura)
+- macOS 10.15+ (Catalina)
 - CoreAudio framework
 - AVFoundation framework
 

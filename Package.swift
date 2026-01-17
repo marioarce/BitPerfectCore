@@ -6,7 +6,7 @@ import PackageDescription
 let package = Package(
     name: "BitPerfectCore",
     platforms: [
-        .macOS(.v13)
+        .macOS(.v10_15)
     ],
     products: [
         .library(
