@@ -11,6 +11,8 @@ public final class BitPerfectEngine {
     private var isPlaying = false
     private var currentFrame: AVAudioFramePosition = 0
     private var playbackTimer: Timer?
+    private var formatDetector: FormatDetector
+    private var currentMetadata: AudioMetadata?
     
     private let stateSubject = CurrentValueSubject<PlaybackState, Never>(.stopped)
     
@@ -32,8 +34,13 @@ public final class BitPerfectEngine {
         renderer.isExclusiveMode
     }
     
+    public var metadata: AudioMetadata? {
+        currentMetadata
+    }
+    
     public init() {
         self.renderer = AudioRenderer()
+        self.formatDetector = FormatDetector()
     }
     
     /// Configures the engine with a device and format.
@@ -46,7 +53,19 @@ public final class BitPerfectEngine {
     public func play(url: URL, useExclusiveMode: Bool = true) async throws {
         stop()
         
-        let file = try AVAudioFile(forReading: url)
+        let format = formatDetector.detectFormat(url: url)
+        
+        guard formatDetector.isSupported(format: format) else {
+            throw BitPerfectError.unsupportedFormat
+        }
+        
+        guard let decoder = formatDetector.decoder(for: format) else {
+            throw BitPerfectError.unsupportedFormat
+        }
+        
+        let file = try decoder.decode(url: url)
+        self.currentMetadata = try? decoder.metadata(from: url)
+        
         self.audioFile = file
         self.currentFrame = 0
         

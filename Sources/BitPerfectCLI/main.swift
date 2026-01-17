@@ -104,35 +104,62 @@ struct BitPerfectCLI {
         print("Path: \(path)\n")
         
         let engine = BitPerfectEngine()
+        let detector = FormatDetector()
+        let format = detector.detectFormat(url: url)
+        
+        print("Format: \(format.rawValue) \(format.isLossless ? "(Lossless)" : "(Lossy)")")
+        
+        guard detector.isSupported(format: format) else {
+            print("\n❌ Error: Unsupported format")
+            print("BitPerfectCore only supports lossless formats: WAV, AIFF, FLAC, ALAC")
+            return
+        }
+        
+        guard let decoder = detector.decoder(for: format) else {
+            print("\n❌ Error: No decoder available for \(format.rawValue)")
+            return
+        }
+        
+        let metadata = try decoder.metadata(from: url)
+        
+        if let title = metadata.title {
+            print("Title: \(title)")
+        }
+        if let artist = metadata.artist {
+            print("Artist: \(artist)")
+        }
+        if let album = metadata.album {
+            print("Album: \(album)")
+        }
+        if let year = metadata.year {
+            print("Year: \(year)")
+        }
         
         let manager = AudioDeviceManager()
         let device = try manager.defaultOutputDevice()
         
-        print("Using Device: \(device.name)")
+        print("\nUsing Device: \(device.name)")
         print("Manufacturer: \(device.manufacturer)")
         
-        let file = try AVAudioFile(forReading: url)
-        let format = file.fileFormat
-        
         print("\nAudio Format:")
-        print("  Sample Rate: \(formatSampleRate(format.sampleRate))")
-        print("  Bit Depth: \(format.streamDescription.pointee.mBitsPerChannel)-bit")
-        print("  Channels: \(format.channelCount)")
-        print("  Duration: \(formatDuration(Double(file.length) / format.sampleRate))")
+        print("  Sample Rate: \(formatSampleRate(metadata.sampleRate))")
+        print("  Bit Depth: \(metadata.bitDepth)-bit")
+        print("  Channels: \(metadata.channels)")
+        print("  Duration: \(formatDuration(metadata.duration))")
         
         let sampleRateManager = SampleRateManager()
         let currentRate = try sampleRateManager.getCurrentSampleRate(device: device)
         print("\nDevice Sample Rate: \(formatSampleRate(currentRate))")
         
-        if abs(currentRate - format.sampleRate) > 0.1 {
+        if abs(currentRate - metadata.sampleRate) > 0.1 {
             print("⚠️  Configuring device to match file sample rate...")
-            try sampleRateManager.matchDeviceRate(device: device, to: format.sampleRate)
+            try sampleRateManager.matchDeviceRate(device: device, to: metadata.sampleRate)
             let newRate = try sampleRateManager.getCurrentSampleRate(device: device)
-            if abs(newRate - format.sampleRate) < 0.1 {
+            if abs(newRate - metadata.sampleRate) < 0.1 {
                 print("✓ Device configured to \(formatSampleRate(newRate))")
             } else {
                 print("⚠️  Device sample rate could not be changed (device limitation)")
-                print("   File: \(formatSampleRate(format.sampleRate)) → Device: \(formatSampleRate(newRate))")
+                print("   File: \(formatSampleRate(metadata.sampleRate)) → Device: \(formatSampleRate(newRate))")
                 print("   Note: macOS will perform sample rate conversion")
             }
         } else {
@@ -150,7 +177,7 @@ struct BitPerfectCLI {
             print("⚠️  Exclusive mode not available (shared mode)")
         }
         
-        try await Task.sleep(nanoseconds: UInt64(Double(file.length) / format.sampleRate * 1_000_000_000))
+        try await Task.sleep(nanoseconds: UInt64(metadata.duration * 1_000_000_000))
         
         print("\n✓ Playback complete")
     }
