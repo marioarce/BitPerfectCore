@@ -43,6 +43,14 @@ struct BitPerfectCLI {
                     return
                 }
                 try await playAudio(arguments[2])
+            case "playlist":
+                let files = Array(arguments.dropFirst(2))
+                guard !files.isEmpty else {
+                    print("Error: At least one audio file required")
+                    print("Usage: BitPerfectCLI playlist <file1> <file2> ...")
+                    return
+                }
+                try await playPlaylist(files)
             case "default":
                 try await showDefaultDevice()
             case "help", "--help", "-h":
@@ -70,7 +78,8 @@ struct BitPerfectCLI {
             devices, list              List all audio devices
             info <device>              Show detailed device information
             test-samplerate <rate>     Test sample rate configuration
-            play <file>                Play an audio file (WAV, AIFF)
+            play <file>                Play an audio file
+            playlist <files...>        Play multiple files with gapless transitions
             default                    Show default output device
             help                       Show this help message
             version                    Show version information
@@ -80,13 +89,14 @@ struct BitPerfectCLI {
             BitPerfectCLI info "Built-in Output"
             BitPerfectCLI test-samplerate 96000
             BitPerfectCLI play /path/to/audio.wav
+            BitPerfectCLI playlist track1.flac track2.flac track3.flac
             BitPerfectCLI default
         """)
     }
     
     static func printVersion() {
-        print("BitPerfectCLI v0.2.0")
-        print("BitPerfectCore - Phase 2: Bit-Perfect Engine")
+        print("BitPerfectCLI v0.4.0")
+        print("BitPerfectCore - Phase 4: Gapless Playback")
         print("Part of the Perfecta ecosystem")
     }
     
@@ -186,6 +196,85 @@ struct BitPerfectCLI {
         let minutes = Int(seconds) / 60
         let secs = Int(seconds) % 60
         return String(format: "%d:%02d", minutes, secs)
+    }
+    
+    static func playPlaylist(_ filePaths: [String]) async throws {
+        print("🎵 Playing Playlist\n")
+        
+        var tracks: [Track] = []
+        let detector = FormatDetector()
+        
+        print("Loading tracks...")
+        for (index, path) in filePaths.enumerated() {
+            let url = URL(fileURLWithPath: path)
+            
+            guard FileManager.default.fileExists(atPath: path) else {
+                print("⚠️  Skipping: File not found - \(url.lastPathComponent)")
+                continue
+            }
+            
+            let format = detector.detectFormat(url: url)
+            
+            guard detector.isSupported(format: format) else {
+                print("⚠️  Skipping: Unsupported format - \(url.lastPathComponent)")
+                continue
+            }
+            
+            guard let decoder = detector.decoder(for: format) else {
+                print("⚠️  Skipping: No decoder - \(url.lastPathComponent)")
+                continue
+            }
+            
+            do {
+                let metadata = try decoder.metadata(from: url)
+                let track = Track(url: url, metadata: metadata)
+                tracks.append(track)
+                print("  \(index + 1). \(track.title) [\(metadata.format)] (\(formatDuration(metadata.duration)))")
+            } catch {
+                print("⚠️  Skipping: Failed to load - \(url.lastPathComponent)")
+            }
+        }
+        
+        guard !tracks.isEmpty else {
+            print("\n❌ No valid tracks to play")
+            return
+        }
+        
+        print("\n📋 Playlist: \(tracks.count) tracks")
+        print("Total Duration: \(formatDuration(tracks.reduce(0) { $0 + $1.duration }))")
+        
+        let manager = AudioDeviceManager()
+        let device = try manager.defaultOutputDevice()
+        
+        print("\nUsing Device: \(device.name)")
+        print("Manufacturer: \(device.manufacturer)")
+        
+        let engine = GaplessEngine()
+        engine.loadTracks(tracks)
+        
+        print("\n▶️  Starting gapless playback...")
+        print("Press Ctrl+C to stop\n")
+        
+        try await engine.play(useExclusiveMode: true)
+        
+        if engine.isExclusiveMode {
+            print("✓ Exclusive mode enabled (bit-perfect)")
+        } else {
+            print("⚠️  Exclusive mode not available (shared mode)")
+        }
+        
+        print("\n🎵 Now Playing:")
+        if let track = engine.currentTrack {
+            print("  Track 1/\(tracks.count): \(track.title)")
+            if let artist = track.artist {
+                print("  Artist: \(artist)")
+            }
+        }
+        
+        let totalDuration = tracks.reduce(0) { $0 + $1.duration }
+        try await Task.sleep(nanoseconds: UInt64(totalDuration * 1_000_000_000))
+        
+        print("\n✓ Playlist complete")
     }
     
     static func listDevices() async throws {
