@@ -133,6 +133,7 @@ public final class GaplessEngine {
         guard let file = currentFile else { return }
         
         let bufferSize = AVAudioFrameCount(file.processingFormat.sampleRate * 0.1)
+        let sleepTime = UInt64(Double(bufferSize) / file.processingFormat.sampleRate * 0.8 * 1_000_000_000)
         
         while isPlaying && currentFrame < file.length {
             guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: bufferSize) else {
@@ -154,7 +155,7 @@ public final class GaplessEngine {
                 throw BitPerfectError.decodingError(underlying: error)
             }
             
-            try await Task.sleep(nanoseconds: 50_000_000)
+            try await Task.sleep(nanoseconds: sleepTime)
         }
         
         if currentFrame >= file.length {
@@ -165,6 +166,7 @@ public final class GaplessEngine {
     private func handleTrackFinished() async {
         if playlistManager.hasNext {
             if let nextTrack = playlistManager.next() {
+                renderer.clearBuffers()
                 try? await playTrack(nextTrack, useExclusiveMode: true)
             }
         } else {
@@ -228,6 +230,7 @@ public final class GaplessEngine {
     public func stop() {
         isPlaying = false
         currentFrame = 0
+        isPreloadingNext = false
         stateSubject.send(.stopped)
         
         try? renderer.stop()
