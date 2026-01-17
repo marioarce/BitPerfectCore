@@ -180,7 +180,7 @@ public final class GaplessEngine {
         
         isPreloadingNext = true
         
-        guard let nextTrack = playlistManager.currentTrack else {
+        guard let nextTrack = playlistManager.peekNext() else {
             isPreloadingNext = false
             return
         }
