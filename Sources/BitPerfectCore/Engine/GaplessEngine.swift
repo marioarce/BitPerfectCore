@@ -3,6 +3,42 @@ import AVFoundation
 import Combine
 
 /// Enhanced engine with gapless playback support.
+///
+/// `GaplessEngine` orchestrates multi-track playback with seamless transitions between tracks.
+/// It manages playlist state, track preloading, and automatic progression through the queue.
+///
+/// # DevNote: Gapless Playback Architecture
+/// Achieving true gapless playback requires careful coordination of several components:
+///
+/// **Key Components:**
+/// 1. **Dynamic Buffer Timing**: Sleep duration adapts to sample rate
+/// 2. **Track Preloading**: Next track loaded in background before current finishes
+/// 3. **Buffer Cleanup**: Clear buffers between tracks to prevent audio bleed
+/// 4. **Playlist State**: Separate queue management with repeat/shuffle support
+///
+/// **Buffer Timing Formula:**
+/// ```swift
+/// sleepTime = (bufferSize / sampleRate) * 0.8 * 1_000_000_000 nanoseconds
+/// ```
+/// The 0.8 factor provides 20% safety margin to prevent buffer starvation.
+///
+/// **Track Transition Flow:**
+/// 1. Detect current track finished (`currentFrame >= file.length`)
+/// 2. Clear buffers to prevent bleed
+/// 3. Get next track from PlaylistManager
+/// 4. Initialize decoder and start playback
+/// 5. Preload following track in background
+///
+/// **Thread Model:**
+/// - Main thread: Playlist management, state updates
+/// - Feeder task: Async buffer feeding (`feedAudioBuffers()`)
+/// - Preload task: Background next track loading
+/// - IOProc thread: Real-time audio rendering (in AudioRenderer)
+///
+/// - Important: Buffer timing must adapt to sample rate. Never use fixed sleep durations.
+///
+/// - SeeAlso: `PlaylistManager` for queue and repeat mode management
+/// - SeeAlso: `DEVNOTES.md` for detailed gapless playback strategy
 public final class GaplessEngine {
     
     private var renderer: AudioRenderer
@@ -129,10 +165,36 @@ public final class GaplessEngine {
         }
     }
     
+    /// Feeds audio buffers to the renderer in a loop until track finishes.
+    ///
+    /// # DevNote: Dynamic Buffer Timing
+    /// This method implements adaptive sleep timing based on sample rate and buffer size.
+    /// The sleep duration is calculated as 80% of the buffer duration:
+    ///
+    /// ```
+    /// bufferDuration = bufferSize / sampleRate
+    /// sleepTime = bufferDuration * 0.8
+    /// ```
+    ///
+    /// **Why 80%?**
+    /// - Provides 20% safety margin for CPU scheduling jitter
+    /// - Prevents buffer starvation during CPU spikes
+    /// - Balances CPU efficiency with playback stability
+    ///
+    /// **Example Calculations:**
+    /// - 44.1kHz: 4410 frames / 44100 Hz * 0.8 = 80ms sleep
+    /// - 96kHz: 9600 frames / 96000 Hz * 0.8 = 80ms sleep
+    /// - 192kHz: 19200 frames / 192000 Hz * 0.8 = 80ms sleep
+    ///
+    /// This ensures consistent behavior across all sample rates.
+    ///
+    /// - Throws: `BitPerfectError.operationFailed` if buffer allocation fails
+    /// - Throws: `BitPerfectError.decodingError` if file read fails
     private func feedAudioBuffers() async throws {
         guard let file = currentFile else { return }
         
         let bufferSize = AVAudioFrameCount(file.processingFormat.sampleRate * 0.1)
+        let sleepTime = UInt64(Double(bufferSize) / file.processingFormat.sampleRate * 0.8 * 1_000_000_000)
         
         while isPlaying && currentFrame < file.length {
             guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: bufferSize) else {
@@ -154,7 +216,7 @@ public final class GaplessEngine {
                 throw BitPerfectError.decodingError(underlying: error)
             }
             
-            try await Task.sleep(nanoseconds: 50_000_000)
+            try await Task.sleep(nanoseconds: sleepTime)
         }
         
         if currentFrame >= file.length {
@@ -162,9 +224,28 @@ public final class GaplessEngine {
         }
     }
     
+    /// Handles track completion and automatic progression to next track.
+    ///
+    /// # DevNote: Track Transition Strategy
+    /// When a track finishes, we must:
+    /// 1. Clear buffers to prevent audio bleed from previous track
+    /// 2. Advance playlist position (respecting repeat mode)
+    /// 3. Start playback of next track seamlessly
+    ///
+    /// **Buffer Cleanup:**
+    /// Clearing buffers is critical. Without it, the last few milliseconds of the
+    /// previous track can bleed into the next track, breaking gapless playback.
+    ///
+    /// **Repeat Mode Handling:**
+    /// - Off: Stop at end of playlist
+    /// - One: Replay current track (handled by PlaylistManager)
+    /// - All: Loop back to first track
+    ///
+    /// - Important: This method runs on the feeder task, not the real-time audio thread.
     private func handleTrackFinished() async {
         if playlistManager.hasNext {
             if let nextTrack = playlistManager.next() {
+                renderer.clearBuffers()
                 try? await playTrack(nextTrack, useExclusiveMode: true)
             }
         } else {
@@ -175,12 +256,31 @@ public final class GaplessEngine {
         }
     }
     
+    /// Preloads the next track in the background for seamless transitions.
+    ///
+    /// # DevNote: Track Preloading Strategy
+    /// Preloading the next track while the current track plays reduces the gap
+    /// between tracks. The decoder runs in a background task, preparing the
+    /// `AVAudioFile` before it's needed.
+    ///
+    /// **Implementation:**
+    /// - Uses `peekNext()` to preview without advancing queue
+    /// - Runs asynchronously in background task
+    /// - Stores result in `nextFile` for immediate use
+    /// - Respects repeat modes via PlaylistManager
+    ///
+    /// **Current Limitation:**
+    /// The preloaded file is prepared but not yet used for seamless transitions.
+    /// This is architectural foundation for future optimization where we can
+    /// start feeding buffers from `nextFile` before `currentFile` finishes.
+    ///
+    /// - Important: Uses `peekNext()` instead of `next()` to avoid advancing the queue.
     private func preloadNextTrack() async {
         guard !isPreloadingNext, playlistManager.hasNext else { return }
         
         isPreloadingNext = true
         
-        guard let nextTrack = playlistManager.currentTrack else {
+        guard let nextTrack = playlistManager.peekNext() else {
             isPreloadingNext = false
             return
         }
@@ -228,6 +328,7 @@ public final class GaplessEngine {
     public func stop() {
         isPlaying = false
         currentFrame = 0
+        isPreloadingNext = false
         stateSubject.send(.stopped)
         
         try? renderer.stop()

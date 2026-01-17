@@ -3,20 +3,76 @@ import CoreAudio
 import AVFoundation
 
 /// Renders audio directly to hardware for bit-perfect playback.
+///
+/// `AudioRenderer` is the core component responsible for sending audio data to the hardware
+/// device using CoreAudio's IOProc callback mechanism. It manages exclusive mode (hog mode),
+/// sample rate configuration, and the real-time rendering pipeline.
+///
+/// # DevNote: Real-Time Audio Architecture
+/// This class implements CoreAudio's IOProc pattern for real-time audio rendering.
+/// The IOProc callback runs on a high-priority real-time thread with strict timing requirements:
+///
+/// **Critical Constraints:**
+/// - No memory allocation allowed in callback
+/// - No blocking operations (I/O, locks > 1μs)
+/// - Must complete in < 10ms (target: < 1ms)
+/// - No exceptions or error handling in callback
+///
+/// **Design Decisions:**
+/// 1. **Buffer Pool**: Pre-allocated buffers prevent allocation in real-time thread
+/// 2. **Lock-based sync**: NSLock in BufferManager for thread-safe queue access
+/// 3. **Silence on underrun**: Fill with zeros instead of crashing
+/// 4. **Graceful degradation**: Continue in shared mode if exclusive mode fails
+///
+/// **Thread Model:**
+/// - Main thread: Initialization, configuration
+/// - Feeder thread: Enqueues buffers from decoder
+/// - IOProc thread: Dequeues buffers, sends to hardware (REAL-TIME)
+///
+/// - Important: Never call blocking operations from IOProc callback.
+///   This will cause audio glitches (buffer underruns).
+///
+/// - SeeAlso: `BufferManager` for buffer pooling strategy
+/// - SeeAlso: `DEVNOTES.md` for detailed real-time audio threading guidelines
 public final class AudioRenderer {
     
+    /// Currently configured audio device
     private var device: AudioDevice?
+    
+    /// CoreAudio IOProc callback ID (for cleanup)
     private var ioProcID: AudioDeviceIOProcID?
+    
+    /// Whether audio rendering is active
     private var isRunning = false
+    
+    /// Buffer pool manager (thread-safe)
     private var bufferManager: BufferManager?
+    
+    /// Current audio format (sample rate, channels, bit depth)
     private var format: AVAudioFormat?
+    
+    /// Whether exclusive mode (hog mode) is active
     private var exclusiveMode = false
+    
+    /// Process ID that owns hog mode
     private var hogModePID: pid_t = 0
     
+    /// Whether the renderer is currently in exclusive mode (hog mode).
+    ///
+    /// Exclusive mode provides bit-perfect playback by preventing other applications
+    /// from accessing the audio device and disabling system mixing.
+    ///
+    /// - Returns: `true` if exclusive mode is active, `false` if in shared mode
     public var isExclusiveMode: Bool {
         exclusiveMode
     }
     
+    /// The actual sample rate currently configured on the device.
+    ///
+    /// This may differ from the requested sample rate if the device couldn't
+    /// be reconfigured.
+    ///
+    /// - Returns: Current device sample rate in Hz, or 0 if device not configured
     public var actualSampleRate: Double {
         guard let device = device else { return 0 }
         do {
@@ -35,6 +91,32 @@ public final class AudioRenderer {
     }
     
     /// Initializes the renderer with a device and format.
+    ///
+    /// This method configures the audio device, matches sample rates, allocates the buffer pool,
+    /// and optionally enables exclusive mode for bit-perfect playback.
+    ///
+    /// # DevNote: Initialization Sequence
+    /// The initialization order is critical:
+    /// 1. Validate device is output-capable
+    /// 2. Match device sample rate to format
+    /// 3. Allocate buffer pool (may take several ms)
+    /// 4. Enable exclusive mode (if requested)
+    /// 5. Setup IOProc callback
+    ///
+    /// If any step fails, the renderer is left in an uninitialized state.
+    /// The caller must handle errors and potentially retry or fall back.
+    ///
+    /// - Parameters:
+    ///   - device: Audio device to render to (must be output device)
+    ///   - format: Audio format (sample rate, channels, bit depth)
+    ///   - useExclusiveMode: Whether to attempt exclusive mode (default: true)
+    ///
+    /// - Throws:
+    ///   - `BitPerfectError.deviceNotAvailable` if device is not an output device
+    ///   - `BitPerfectError.exclusiveModeUnavailable` if exclusive mode requested but unavailable
+    ///   - Sample rate or IOProc setup errors
+    ///
+    /// - Important: Call `stop()` before calling `initialize()` again to avoid resource leaks.
     public func initialize(device: AudioDevice, format: AVAudioFormat, useExclusiveMode: Bool = true) throws {
         guard device.isOutput else {
             throw BitPerfectError.deviceNotAvailable
@@ -57,6 +139,26 @@ public final class AudioRenderer {
     }
     
     /// Enables exclusive mode (hog mode) for the device.
+    ///
+    /// # DevNote: Exclusive Mode (Hog Mode)
+    /// Hog mode gives this process exclusive access to the audio device:
+    /// - No other apps can use the device
+    /// - System sounds are disabled
+    /// - No mixing or processing by CoreAudio
+    /// - True bit-perfect output
+    ///
+    /// **Graceful Degradation:**
+    /// If hog mode fails with `kAudioHardwareIllegalOperationError`, we continue
+    /// in shared mode rather than failing completely. This happens when:
+    /// - Another app already has hog mode
+    /// - Device doesn't support hog mode
+    /// - System policy prevents hog mode
+    ///
+    /// The user is notified via the `isExclusiveMode` property.
+    ///
+    /// - Throws: `BitPerfectError.exclusiveModeUnavailable` for unexpected errors
+    ///
+    /// - Important: Always call `releaseExclusiveMode()` in deinit to free the device.
     private func enableExclusiveMode() throws {
         guard let device = device else {
             throw BitPerfectError.deviceNotConfigurable

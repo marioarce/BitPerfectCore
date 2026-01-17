@@ -96,6 +96,20 @@ public final class PlaylistManager {
         currentTrackSubject.send(nil)
     }
     
+    public func peekNext() -> Track? {
+        switch repeatMode {
+        case .off:
+            let nextIndex = currentTrackIndex + 1
+            guard nextIndex < playbackQueue.count else { return nil }
+            return playbackQueue[nextIndex]
+        case .one:
+            return currentTrack
+        case .all:
+            let nextIndex = (currentTrackIndex + 1) % playbackQueue.count
+            return playbackQueue[nextIndex]
+        }
+    }
+    
     public func next() -> Track? {
         switch repeatMode {
         case .off:
