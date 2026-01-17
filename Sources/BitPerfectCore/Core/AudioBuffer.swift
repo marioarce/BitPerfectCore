@@ -7,97 +7,76 @@ public final class AudioBuffer {
     
     public let frameCapacity: UInt32
     public let format: AVAudioFormat
-    private var audioBufferList: UnsafeMutableAudioBufferListPointer
-    private var storage: UnsafeMutableRawPointer
+    private var pcmBuffer: AVAudioPCMBuffer
     
-    public var frameLength: UInt32 = 0
+    public var frameLength: UInt32 {
+        get { pcmBuffer.frameLength }
+        set { pcmBuffer.frameLength = newValue }
+    }
     
     public init(format: AVAudioFormat, frameCapacity: UInt32) {
         self.format = format
         self.frameCapacity = frameCapacity
         
-        let channelCount = Int(format.channelCount)
-        let bytesPerFrame = Int(format.streamDescription.pointee.mBytesPerFrame)
-        let bufferSize = Int(frameCapacity) * bytesPerFrame
-        
-        let bufferListSize = MemoryLayout<AudioBufferList>.size + (channelCount - 1) * MemoryLayout<AudioBuffer>.size
-        storage = UnsafeMutableRawPointer.allocate(byteCount: bufferListSize, alignment: MemoryLayout<AudioBufferList>.alignment)
-        
-        let bufferListPointer = storage.bindMemory(to: AudioBufferList.self, capacity: 1)
-        audioBufferList = UnsafeMutableAudioBufferListPointer(bufferListPointer)
-        
-        audioBufferList.count = channelCount
-        
-        for i in 0..<channelCount {
-            let buffer = UnsafeMutableRawPointer.allocate(
-                byteCount: bufferSize,
-                alignment: MemoryLayout<Float>.alignment
-            )
-            audioBufferList[i] = CoreAudio.AudioBuffer(
-                mNumberChannels: format.isInterleaved ? UInt32(channelCount) : 1,
-                mDataByteSize: UInt32(bufferSize),
-                mData: buffer
-            )
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frameCapacity)) else {
+            fatalError("Failed to allocate AVAudioPCMBuffer")
         }
-    }
-    
-    deinit {
-        for i in 0..<audioBufferList.count {
-            audioBufferList[i].mData?.deallocate()
-        }
-        storage.deallocate()
+        
+        self.pcmBuffer = buffer
     }
     
     /// Returns the underlying AudioBufferList pointer.
     public var audioBufferListPointer: UnsafeMutableAudioBufferListPointer {
-        audioBufferList
+        UnsafeMutableAudioBufferListPointer(pcmBuffer.mutableAudioBufferList)
     }
     
     /// Copies data from an AVAudioPCMBuffer.
-    public func copy(from pcmBuffer: AVAudioPCMBuffer) throws {
-        guard pcmBuffer.format == format else {
+    public func copy(from sourceBuffer: AVAudioPCMBuffer) throws {
+        guard sourceBuffer.format == format else {
             throw BitPerfectError.invalidConfiguration("Format mismatch")
         }
         
-        guard pcmBuffer.frameLength <= frameCapacity else {
+        guard sourceBuffer.frameLength <= frameCapacity else {
             throw BitPerfectError.invalidConfiguration("Buffer overflow")
         }
         
-        let sourceBufferList = UnsafeMutableAudioBufferListPointer(pcmBuffer.mutableAudioBufferList)
+        let sourceBufferList = UnsafeMutableAudioBufferListPointer(sourceBuffer.mutableAudioBufferList)
+        let destBufferList = UnsafeMutableAudioBufferListPointer(pcmBuffer.mutableAudioBufferList)
         
-        for i in 0..<min(audioBufferList.count, sourceBufferList.count) {
-            let sourceBuffer = sourceBufferList[i]
-            let destBuffer = audioBufferList[i]
+        for i in 0..<min(destBufferList.count, sourceBufferList.count) {
+            let source = sourceBufferList[i]
+            let dest = destBufferList[i]
             
-            let bytesToCopy = min(sourceBuffer.mDataByteSize, destBuffer.mDataByteSize)
+            let bytesToCopy = min(source.mDataByteSize, dest.mDataByteSize)
             
-            if let sourceData = sourceBuffer.mData, let destData = destBuffer.mData {
+            if let sourceData = source.mData, let destData = dest.mData {
                 destData.copyMemory(from: sourceData, byteCount: Int(bytesToCopy))
             }
-            
-            audioBufferList[i].mDataByteSize = bytesToCopy
         }
         
-        frameLength = pcmBuffer.frameLength
+        pcmBuffer.frameLength = sourceBuffer.frameLength
     }
     
     /// Clears the buffer.
     public func clear() {
-        for i in 0..<audioBufferList.count {
-            if let data = audioBufferList[i].mData {
-                memset(data, 0, Int(audioBufferList[i].mDataByteSize))
+        let bufferList = UnsafeMutableAudioBufferListPointer(pcmBuffer.mutableAudioBufferList)
+        
+        for i in 0..<bufferList.count {
+            if let data = bufferList[i].mData {
+                memset(data, 0, Int(bufferList[i].mDataByteSize))
             }
         }
-        frameLength = 0
+        
+        pcmBuffer.frameLength = 0
     }
     
     /// Returns true if the buffer is empty.
     public var isEmpty: Bool {
-        frameLength == 0
+        pcmBuffer.frameLength == 0
     }
     
     /// Returns true if the buffer is full.
     public var isFull: Bool {
-        frameLength >= frameCapacity
+        pcmBuffer.frameLength >= frameCapacity
     }
 }
