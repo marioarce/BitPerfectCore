@@ -13,6 +13,10 @@ let package = Package(
             name: "BitPerfectCore",
             targets: ["BitPerfectCore"]
         ),
+        .executable(
+            name: "BitPerfectCLI",
+            targets: ["BitPerfectCLI"]
+        ),
     ],
     targets: [
         .target(
@@ -21,6 +25,10 @@ let package = Package(
             swiftSettings: [
                 .enableUpcomingFeature("BareSlashRegexLiterals")
             ]
+        ),
+        .executableTarget(
+            name: "BitPerfectCLI",
+            dependencies: ["BitPerfectCore"]
         ),
         .testTarget(
             name: "BitPerfectCoreTests",
