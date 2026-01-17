@@ -55,7 +55,7 @@ BitPerfectCore provides a high-level Swift API for bit-perfect audio playback wh
 
 ## Requirements
 
-- macOS 13.0+ (Ventura)
+- macOS 10.15+ (Catalina)
 - Xcode 15.0+
 - Swift 5.9+
 - Apple Silicon or Intel Mac
@@ -74,6 +74,8 @@ dependencies: [
 
 ## Usage
 
+### As a Library
+
 ```swift
 import BitPerfectCore
 
@@ -90,6 +92,26 @@ try engine.configure(
 // Play audio file
 try engine.play(url: audioFileURL)
 ```
+
+### Command-Line Testing Tool
+
+BitPerfectCore includes a CLI tool for testing and debugging:
+
+```bash
+# List all audio devices
+swift run BitPerfectCLI devices
+
+# Show device information
+swift run BitPerfectCLI info "Built-in Output"
+
+# Test sample rate configuration
+swift run BitPerfectCLI test-samplerate 96000
+
+# Show default device
+swift run BitPerfectCLI default
+```
+
+See [CLI_USAGE.md](CLI_USAGE.md) for complete documentation.
 
 ## Documentation
 

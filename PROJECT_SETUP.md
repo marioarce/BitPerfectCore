@@ -141,7 +141,7 @@ BitPerfectCore is part of a three-component ecosystem:
 ### Technology Stack
 
 - **Language:** Swift 5.9+
-- **Platform:** macOS 13.0+ (Ventura)
+- **Platform:** macOS 10.15+ (Catalina)
 - **Frameworks:** CoreAudio, AVFoundation
 - **Package Manager:** Swift Package Manager
 - **License:** MIT

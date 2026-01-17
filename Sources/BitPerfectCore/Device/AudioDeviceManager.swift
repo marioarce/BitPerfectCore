@@ -1,0 +1,347 @@
+import Foundation
+import CoreAudio
+import Combine
+
+/// Manages audio devices on the system.
+public final class AudioDeviceManager {
+    
+    private let deviceChangeSubject = PassthroughSubject<AudioDeviceChange, Never>()
+    
+    public init() {}
+    
+    /// Publisher that emits device change events.
+    public var deviceChangePublisher: AnyPublisher<AudioDeviceChange, Never> {
+        deviceChangeSubject.eraseToAnyPublisher()
+    }
+    
+    /// Enumerates all available audio devices.
+    public func enumerateDevices() throws -> [AudioDevice] {
+        var propertyAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDevices,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        
+        var dataSize: UInt32 = 0
+        var status = AudioObjectGetPropertyDataSize(
+            AudioObjectID(kAudioObjectSystemObject),
+            &propertyAddress,
+            0,
+            nil,
+            &dataSize
+        )
+        
+        guard status == noErr else {
+            throw BitPerfectError.operationFailed("Failed to get device list size: \(status)")
+        }
+        
+        let deviceCount = Int(dataSize) / MemoryLayout<AudioDeviceID>.size
+        var deviceIDs = [AudioDeviceID](repeating: 0, count: deviceCount)
+        
+        status = AudioObjectGetPropertyData(
+            AudioObjectID(kAudioObjectSystemObject),
+            &propertyAddress,
+            0,
+            nil,
+            &dataSize,
+            &deviceIDs
+        )
+        
+        guard status == noErr else {
+            throw BitPerfectError.operationFailed("Failed to get device list: \(status)")
+        }
+        
+        let defaultOutputID = try getDefaultOutputDeviceID()
+        
+        return try deviceIDs.compactMap { deviceID in
+            try? createAudioDevice(from: deviceID, isDefault: deviceID == defaultOutputID)
+        }
+    }
+    
+    /// Returns the default output audio device.
+    public func defaultOutputDevice() throws -> AudioDevice {
+        let deviceID = try getDefaultOutputDeviceID()
+        return try createAudioDevice(from: deviceID, isDefault: true)
+    }
+    
+    /// Returns the default input audio device.
+    public func defaultInputDevice() throws -> AudioDevice {
+        let deviceID = try getDefaultInputDeviceID()
+        return try createAudioDevice(from: deviceID, isDefault: true)
+    }
+    
+    /// Returns a device by its ID.
+    public func device(withID id: AudioDeviceID) throws -> AudioDevice {
+        let defaultOutputID = try getDefaultOutputDeviceID()
+        return try createAudioDevice(from: id, isDefault: id == defaultOutputID)
+    }
+    
+    /// Returns a device by its UID.
+    public func device(withUID uid: String) throws -> AudioDevice? {
+        let devices = try enumerateDevices()
+        return devices.first { $0.uid == uid }
+    }
+    
+    /// Sets the default output device.
+    public func setDefaultOutputDevice(_ device: AudioDevice) throws {
+        var propertyAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        
+        var deviceID = device.id
+        let status = AudioObjectSetPropertyData(
+            AudioObjectID(kAudioObjectSystemObject),
+            &propertyAddress,
+            0,
+            nil,
+            UInt32(MemoryLayout<AudioDeviceID>.size),
+            &deviceID
+        )
+        
+        guard status == noErr else {
+            throw BitPerfectError.operationFailed("Failed to set default output device: \(status)")
+        }
+    }
+    
+    // MARK: - Private Methods
+    
+    private func getDefaultOutputDeviceID() throws -> AudioDeviceID {
+        var propertyAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        
+        var deviceID = AudioDeviceID()
+        var dataSize = UInt32(MemoryLayout<AudioDeviceID>.size)
+        
+        let status = AudioObjectGetPropertyData(
+            AudioObjectID(kAudioObjectSystemObject),
+            &propertyAddress,
+            0,
+            nil,
+            &dataSize,
+            &deviceID
+        )
+        
+        guard status == noErr else {
+            throw BitPerfectError.deviceNotFound
+        }
+        
+        return deviceID
+    }
+    
+    private func getDefaultInputDeviceID() throws -> AudioDeviceID {
+        var propertyAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultInputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        
+        var deviceID = AudioDeviceID()
+        var dataSize = UInt32(MemoryLayout<AudioDeviceID>.size)
+        
+        let status = AudioObjectGetPropertyData(
+            AudioObjectID(kAudioObjectSystemObject),
+            &propertyAddress,
+            0,
+            nil,
+            &dataSize,
+            &deviceID
+        )
+        
+        guard status == noErr else {
+            throw BitPerfectError.deviceNotFound
+        }
+        
+        return deviceID
+    }
+    
+    private func createAudioDevice(from deviceID: AudioDeviceID, isDefault: Bool) throws -> AudioDevice {
+        let name = try getDeviceName(deviceID)
+        let manufacturer = try getDeviceManufacturer(deviceID)
+        let uid = try getDeviceUID(deviceID)
+        let sampleRates = try getSupportedSampleRates(deviceID)
+        let bitDepths = try getSupportedBitDepths(deviceID)
+        let channels = try getDeviceChannels(deviceID)
+        let isInput = try hasInputStream(deviceID)
+        let isOutput = try hasOutputStream(deviceID)
+        
+        return AudioDevice(
+            id: deviceID,
+            name: name,
+            manufacturer: manufacturer,
+            uid: uid,
+            supportedSampleRates: sampleRates,
+            supportedBitDepths: bitDepths,
+            channels: channels,
+            isDefault: isDefault,
+            isInput: isInput,
+            isOutput: isOutput
+        )
+    }
+    
+    private func getDeviceName(_ deviceID: AudioDeviceID) throws -> String {
+        try getStringProperty(deviceID, selector: kAudioObjectPropertyName)
+    }
+    
+    private func getDeviceManufacturer(_ deviceID: AudioDeviceID) throws -> String {
+        try getStringProperty(deviceID, selector: kAudioObjectPropertyManufacturer)
+    }
+    
+    private func getDeviceUID(_ deviceID: AudioDeviceID) throws -> String {
+        try getStringProperty(deviceID, selector: kAudioDevicePropertyDeviceUID)
+    }
+    
+    private func getStringProperty(_ deviceID: AudioDeviceID, selector: AudioObjectPropertySelector) throws -> String {
+        var propertyAddress = AudioObjectPropertyAddress(
+            mSelector: selector,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        
+        var dataSize: UInt32 = 0
+        var status = AudioObjectGetPropertyDataSize(
+            deviceID,
+            &propertyAddress,
+            0,
+            nil,
+            &dataSize
+        )
+        
+        guard status == noErr else {
+            return "Unknown"
+        }
+        
+        var name: CFString = "" as CFString
+        status = AudioObjectGetPropertyData(
+            deviceID,
+            &propertyAddress,
+            0,
+            nil,
+            &dataSize,
+            &name
+        )
+        
+        guard status == noErr else {
+            return "Unknown"
+        }
+        
+        return name as String
+    }
+    
+    private func getSupportedSampleRates(_ deviceID: AudioDeviceID) throws -> [Double] {
+        let commonRates: [Double] = [44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000]
+        return commonRates.filter { rate in
+            canDeviceUseSampleRate(deviceID, sampleRate: rate)
+        }
+    }
+    
+    private func canDeviceUseSampleRate(_ deviceID: AudioDeviceID, sampleRate: Double) -> Bool {
+        var propertyAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyNominalSampleRate,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        
+        var testRate = sampleRate
+        let status = AudioObjectSetPropertyData(
+            deviceID,
+            &propertyAddress,
+            0,
+            nil,
+            UInt32(MemoryLayout<Double>.size),
+            &testRate
+        )
+        
+        return status == noErr
+    }
+    
+    private func getSupportedBitDepths(_ deviceID: AudioDeviceID) throws -> [Int] {
+        [16, 24, 32]
+    }
+    
+    private func getDeviceChannels(_ deviceID: AudioDeviceID) throws -> Int {
+        var propertyAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyStreamConfiguration,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        
+        var dataSize: UInt32 = 0
+        var status = AudioObjectGetPropertyDataSize(
+            deviceID,
+            &propertyAddress,
+            0,
+            nil,
+            &dataSize
+        )
+        
+        guard status == noErr else {
+            return 2
+        }
+        
+        let bufferListPointer = UnsafeMutablePointer<AudioBufferList>.allocate(capacity: 1)
+        defer { bufferListPointer.deallocate() }
+        
+        status = AudioObjectGetPropertyData(
+            deviceID,
+            &propertyAddress,
+            0,
+            nil,
+            &dataSize,
+            bufferListPointer
+        )
+        
+        guard status == noErr else {
+            return 2
+        }
+        
+        let bufferList = bufferListPointer.pointee
+        var totalChannels = 0
+        
+        let buffers = UnsafeMutableAudioBufferListPointer(bufferListPointer)
+        for buffer in buffers {
+            totalChannels += Int(buffer.mNumberChannels)
+        }
+        
+        return totalChannels > 0 ? totalChannels : 2
+    }
+    
+    private func hasInputStream(_ deviceID: AudioDeviceID) throws -> Bool {
+        try hasStream(deviceID, scope: kAudioDevicePropertyScopeInput)
+    }
+    
+    private func hasOutputStream(_ deviceID: AudioDeviceID) throws -> Bool {
+        try hasStream(deviceID, scope: kAudioDevicePropertyScopeOutput)
+    }
+    
+    private func hasStream(_ deviceID: AudioDeviceID, scope: AudioObjectPropertyScope) throws -> Bool {
+        var propertyAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyStreamConfiguration,
+            mScope: scope,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        
+        var dataSize: UInt32 = 0
+        let status = AudioObjectGetPropertyDataSize(
+            deviceID,
+            &propertyAddress,
+            0,
+            nil,
+            &dataSize
+        )
+        
+        return status == noErr && dataSize > 0
+    }
+}
+
+/// Represents a change in audio device configuration.
+public enum AudioDeviceChange {
+    case deviceAdded(AudioDevice)
+    case deviceRemoved(AudioDeviceID)
+    case defaultDeviceChanged(AudioDevice)
+    case deviceConfigurationChanged(AudioDevice)
+}
