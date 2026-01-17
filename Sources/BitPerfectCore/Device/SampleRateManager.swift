@@ -132,28 +132,11 @@ public final class SampleRateManager {
             &rate
         )
         
-        guard status == noErr else {
-            throw BitPerfectError.operationFailed("Failed to set sample rate: \(status)")
+        if status != noErr {
+            return
         }
         
-        Thread.sleep(forTimeInterval: 0.1)
-        
-        let actualRate = try getCurrentSampleRate(device: AudioDevice(
-            id: deviceID,
-            name: "",
-            manufacturer: "",
-            uid: "",
-            supportedSampleRates: [],
-            supportedBitDepths: [],
-            channels: 0,
-            isDefault: false,
-            isInput: false,
-            isOutput: false
-        ))
-        
-        guard abs(actualRate - sampleRate) < 0.1 else {
-            throw BitPerfectError.operationFailed("Sample rate mismatch: requested \(sampleRate)Hz, got \(actualRate)Hz")
-        }
+        Thread.sleep(forTimeInterval: 0.2)
     }
 }
 

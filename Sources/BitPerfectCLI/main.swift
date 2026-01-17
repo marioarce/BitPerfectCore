@@ -128,7 +128,13 @@ struct BitPerfectCLI {
             print("⚠️  Configuring device to match file sample rate...")
             try sampleRateManager.matchDeviceRate(device: device, to: format.sampleRate)
             let newRate = try sampleRateManager.getCurrentSampleRate(device: device)
-            print("✓ Device configured to \(formatSampleRate(newRate))")
+            if abs(newRate - format.sampleRate) < 0.1 {
+                print("✓ Device configured to \(formatSampleRate(newRate))")
+            } else {
+                print("⚠️  Device sample rate could not be changed (device limitation)")
+                print("   File: \(formatSampleRate(format.sampleRate)) → Device: \(formatSampleRate(newRate))")
+                print("   Note: macOS will perform sample rate conversion")
+            }
         } else {
             print("✓ Sample rates match")
         }
