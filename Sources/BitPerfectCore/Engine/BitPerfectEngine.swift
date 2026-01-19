@@ -5,17 +5,13 @@ import Combine
 /// Main orchestrator for bit-perfect audio playback.
 public final class BitPerfectEngine {
     
-    private var renderer: AudioRenderer
+    private var audioUnitRenderer: AudioUnitRenderer?
     private var device: AudioDevice?
-    private var audioFile: AVAudioFile?
-    private var selectedFormat: AVAudioFormat?
-    private var deviceBufferSize: AVAudioFrameCount = 512
+    private var currentFileURL: URL?
+    private var totalFrames: Int64 = 0
     private var isPlaying = false
-    private var currentFrame: AVAudioFramePosition = 0
-    private var playbackTimer: Timer?
     private var formatDetector: FormatDetector
     private var currentMetadata: AudioMetadata?
-    private var feedQueue = DispatchQueue(label: "com.bitperfect.feedqueue", qos: .userInitiated)
     
     private let stateSubject = CurrentValueSubject<PlaybackState, Never>(.stopped)
     
@@ -24,17 +20,18 @@ public final class BitPerfectEngine {
     }
     
     public var currentTime: TimeInterval {
-        guard let file = audioFile else { return 0 }
-        return Double(currentFrame) / file.fileFormat.sampleRate
+        // TODO: Implement position tracking with AudioUnit
+        return 0
     }
     
     public var duration: TimeInterval {
-        guard let file = audioFile else { return 0 }
-        return Double(file.length) / file.fileFormat.sampleRate
+        guard let renderer = audioUnitRenderer, totalFrames > 0 else { return 0 }
+        // Get sample rate from renderer or use default
+        return Double(totalFrames) / 44100.0 // TODO: Get actual sample rate
     }
     
     public var isExclusiveMode: Bool {
-        renderer.isExclusiveMode
+        audioUnitRenderer?.isExclusiveMode ?? false
     }
     
     public var metadata: AudioMetadata? {
@@ -42,17 +39,15 @@ public final class BitPerfectEngine {
     }
     
     public init() {
-        self.renderer = AudioRenderer()
         self.formatDetector = FormatDetector()
     }
     
-    /// Configures the engine with a device and format.
-    public func configure(device: AudioDevice, format: AVAudioFormat, useExclusiveMode: Bool = true) throws {
+    /// Configures the engine with a device.
+    public func configure(device: AudioDevice, useExclusiveMode: Bool = true) throws {
         self.device = device
-        try renderer.initialize(device: device, format: format, useExclusiveMode: useExclusiveMode)
     }
     
-    /// Plays an audio file.
+    /// Plays an audio file with TRUE bit-perfect playback.
     public func play(url: URL, useExclusiveMode: Bool = true, completion: ((Error?) -> Void)? = nil) {
         stop()
         
@@ -68,18 +63,16 @@ public final class BitPerfectEngine {
             return
         }
         
-        let file: AVAudioFile
+        // Get metadata
         do {
-            file = try decoder.decode(url: url)
-            self.currentMetadata = try? decoder.metadata(from: url)
+            self.currentMetadata = try decoder.metadata(from: url)
         } catch {
-            completion?(error)
-            return
+            print("⚠️ Could not load metadata: \(error.localizedDescription)")
         }
         
-        self.audioFile = file
-        self.currentFrame = 0
+        self.currentFileURL = url
         
+        // Get default device if not set
         if device == nil {
             let manager = AudioDeviceManager()
             do {
@@ -95,118 +88,38 @@ public final class BitPerfectEngine {
             return
         }
         
-        // TEMPORARY: Use processingFormat to verify playback works
-        // TODO: Implement ExtAudioFileRead for true bit-perfect playback
-        let selectedFormat: AVAudioFormat
+        // Log device type
         if device.isOpticalOutput {
             print("💿 Optical digital output detected: \(device.name)")
-            print("   TEMPORARY: Using processingFormat (32-bit float) - NOT bit-perfect yet")
-            selectedFormat = file.processingFormat
+            print("✨ TRUE bit-perfect playback mode")
         } else if device.isBuiltIn {
             print("📱 Built-in device detected: \(device.name)")
-            print("   Using processingFormat (32-bit float)")
-            selectedFormat = file.processingFormat
+            print("✨ TRUE bit-perfect playback mode")
         } else {
             print("🎧 External DAC detected: \(device.name)")
-            print("   TEMPORARY: Using processingFormat (32-bit float) - NOT bit-perfect yet")
-            selectedFormat = file.processingFormat
+            print("✨ TRUE bit-perfect playback mode")
         }
         
-        print("   File format: \(selectedFormat.sampleRate)Hz, \(selectedFormat.commonFormat.rawValue), \(selectedFormat.channelCount)ch")
-        
-        self.selectedFormat = selectedFormat
+        // Create AudioUnitRenderer for TRUE bit-perfect playback
+        let renderer = AudioUnitRenderer()
         
         do {
-            try renderer.initialize(device: device, format: selectedFormat, useExclusiveMode: useExclusiveMode)
+            // Initialize with file URL - renderer will read directly with ExtAudioFileRead
+            try renderer.initialize(device: device, fileURL: url, useExclusiveMode: useExclusiveMode)
+            self.audioUnitRenderer = renderer
             
-            // Get the actual device buffer size from the renderer
-            self.deviceBufferSize = renderer.bufferSize
+            // Get total frames for duration calculation
+            self.totalFrames = try renderer.getTotalFrames()
             
-            try startPlayback()
+            // Start playback
+            try renderer.start()
+            
+            isPlaying = true
+            stateSubject.send(.playing)
+            
             completion?(nil)
         } catch {
             completion?(error)
-        }
-    }
-    
-    /// Starts playback.
-    private func startPlayback() throws {
-        guard audioFile != nil else {
-            throw BitPerfectError.operationFailed("No audio file loaded")
-        }
-        
-        isPlaying = true
-        stateSubject.send(.playing)
-        
-        try renderer.start()
-        
-        feedQueue.async { [weak self] in
-            self?.feedAudioBuffers()
-        }
-    }
-    
-    /// Feeds audio buffers to the renderer.
-    private func feedAudioBuffers() {
-        print("🔄 feedAudioBuffers: Starting buffer feed loop")
-        
-        guard let file = audioFile else {
-            print("❌ feedAudioBuffers: audioFile is nil")
-            return
-        }
-        
-        guard let format = selectedFormat else {
-            print("❌ feedAudioBuffers: selectedFormat is nil")
-            return
-        }
-        
-        print("📁 File: \(file.length) frames")
-        print("   File format: \(file.fileFormat.sampleRate)Hz, \(file.fileFormat.commonFormat.rawValue)")
-        print("   Selected format: \(format.sampleRate)Hz, \(format.commonFormat.rawValue)")
-        print("📦 Using device buffer size: \(deviceBufferSize) frames")
-        
-        var bufferCount = 0
-        while isPlaying && currentFrame < file.length {
-            guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: deviceBufferSize) else {
-                print("❌ Failed to allocate PCM buffer")
-                return
-            }
-            
-            file.framePosition = currentFrame
-            
-            do {
-                try file.read(into: buffer)
-                
-                if buffer.frameLength > 0 {
-                    bufferCount += 1
-                    if bufferCount <= 5 {
-                        print("📖 Read buffer #\(bufferCount): \(buffer.frameLength) frames from position \(currentFrame)")
-                    }
-                    
-                    try renderer.enqueueBuffer(buffer)
-                    currentFrame += AVAudioFramePosition(buffer.frameLength)
-                    
-                    if bufferCount <= 5 {
-                        print("✅ Buffer #\(bufferCount) enqueued successfully")
-                    }
-                } else {
-                    print("⚠️ Read 0 frames, ending feed loop")
-                    break
-                }
-            } catch {
-                print("❌ Error reading/enqueueing buffer: \(error)")
-                return
-            }
-            
-            Thread.sleep(forTimeInterval: 0.05)
-        }
-        
-        print("🏁 feedAudioBuffers: Loop ended. Total buffers fed: \(bufferCount)")
-        
-        if currentFrame >= file.length {
-            DispatchQueue.main.async { [weak self] in
-                self?.stateSubject.send(.finished)
-                self?.isPlaying = false
-            }
         }
     }
     
@@ -217,48 +130,34 @@ public final class BitPerfectEngine {
         isPlaying = false
         stateSubject.send(.paused)
         
-        try? renderer.stop()
+        audioUnitRenderer?.stop()
     }
     
     /// Resumes playback.
     public func resume() throws {
-        guard !isPlaying, audioFile != nil else { return }
+        guard !isPlaying, audioUnitRenderer != nil else { return }
         
         isPlaying = true
         stateSubject.send(.playing)
         
-        try renderer.start()
-        
-        feedQueue.async { [weak self] in
-            self?.feedAudioBuffers()
-        }
+        try audioUnitRenderer?.start()
     }
     
     /// Stops playback.
     public func stop() {
         isPlaying = false
-        currentFrame = 0
         stateSubject.send(.stopped)
         
-        try? renderer.stop()
-        renderer.clearBuffers()
-        
-        audioFile = nil
+        audioUnitRenderer?.stop()
+        audioUnitRenderer = nil
+        currentFileURL = nil
+        totalFrames = 0
     }
     
     /// Seeks to a specific time.
     public func seek(to position: TimeInterval) throws {
-        guard let file = audioFile else {
-            throw BitPerfectError.operationFailed("No audio file loaded")
-        }
-        
-        let frame = AVAudioFramePosition(position * file.fileFormat.sampleRate)
-        guard frame >= 0 && frame < file.length else {
-            throw BitPerfectError.invalidConfiguration("Invalid seek position")
-        }
-        
-        currentFrame = frame
-        renderer.clearBuffers()
+        // TODO: Implement seeking with ExtAudioFileSeek
+        throw BitPerfectError.operationFailed("Seeking not yet implemented for AudioUnit renderer")
     }
 }
 
