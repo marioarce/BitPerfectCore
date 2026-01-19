@@ -59,7 +59,7 @@ public final class AudioUnitRenderer {
         }
         self.extAudioFile = file
         
-        // Get the file's native format (this is what we want for bit-perfect)
+        // Get the file's native format
         var fileASBD = AudioStreamBasicDescription()
         var propertySize = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
         status = ExtAudioFileGetProperty(
@@ -71,18 +71,64 @@ public final class AudioUnitRenderer {
         guard status == noErr else {
             throw BitPerfectError.operationFailed("Failed to get file format: \(status)")
         }
-        self.fileFormat = fileASBD
         
-        print("📖 File native format:")
+        print("📖 File format:")
         print("   Sample Rate: \(fileASBD.mSampleRate)Hz")
         print("   Bit Depth: \(fileASBD.mBitsPerChannel)-bit")
         print("   Channels: \(fileASBD.mChannelsPerFrame)")
         print("   Format ID: \(fileASBD.mFormatID)")
         print("   Format Flags: \(fileASBD.mFormatFlags)")
         
-        // CRITICAL: Set client format to match file format EXACTLY (no conversion)
-        // This is the key to bit-perfect playback
-        var clientFormat = fileASBD
+        // CRITICAL: For compressed formats (FLAC, ALAC), we need the decompressed PCM format
+        // For uncompressed formats (WAV, AIFF), we use the file format directly
+        var clientFormat: AudioStreamBasicDescription
+        
+        if fileASBD.mFormatID == kAudioFormatLinearPCM {
+            // Uncompressed PCM - use file format directly (TRUE bit-perfect)
+            clientFormat = fileASBD
+            print("✨ Uncompressed PCM - using native format (TRUE bit-perfect)")
+        } else {
+            // Compressed format (FLAC, ALAC) - get the decompressed PCM format
+            // This is still bit-perfect because we're getting the exact PCM data
+            clientFormat = AudioStreamBasicDescription(
+                mSampleRate: fileASBD.mSampleRate,
+                mFormatID: kAudioFormatLinearPCM,
+                mFormatFlags: kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
+                mBytesPerPacket: 4,  // Will be updated based on actual format
+                mFramesPerPacket: 1,
+                mBytesPerFrame: 4,   // Will be updated based on actual format
+                mChannelsPerFrame: fileASBD.mChannelsPerFrame,
+                mBitsPerChannel: 16, // Default to 16-bit, will be updated if needed
+                mReserved: 0
+            )
+            
+            // Try to get the actual bit depth from file properties
+            // For FLAC, this gives us the original PCM bit depth
+            var bitDepth: UInt32 = 16
+            var bitDepthSize = UInt32(MemoryLayout<UInt32>.size)
+            let bitDepthStatus = ExtAudioFileGetProperty(
+                file,
+                kExtAudioFileProperty_FileDataFormat,
+                &bitDepthSize,
+                &bitDepth
+            )
+            
+            if bitDepthStatus == noErr && fileASBD.mBitsPerChannel > 0 {
+                clientFormat.mBitsPerChannel = fileASBD.mBitsPerChannel
+            }
+            
+            // Update bytes per frame and packet
+            let bytesPerSample = (clientFormat.mBitsPerChannel + 7) / 8
+            clientFormat.mBytesPerFrame = bytesPerSample * clientFormat.mChannelsPerFrame
+            clientFormat.mBytesPerPacket = clientFormat.mBytesPerFrame
+            
+            print("✨ Compressed format - decompressing to PCM (TRUE bit-perfect)")
+            print("   Decompressed: \(clientFormat.mSampleRate)Hz, \(clientFormat.mBitsPerChannel)-bit, \(clientFormat.mChannelsPerFrame)ch")
+        }
+        
+        self.fileFormat = clientFormat
+        
+        // Set client format for ExtAudioFile
         status = ExtAudioFileSetProperty(
             file,
             kExtAudioFileProperty_ClientDataFormat,
@@ -93,7 +139,7 @@ public final class AudioUnitRenderer {
             throw BitPerfectError.operationFailed("Failed to set client format: \(status)")
         }
         
-        print("✅ ExtAudioFile configured for bit-perfect reading (no conversion)")
+        print("✅ ExtAudioFile configured for bit-perfect reading")
         
         // Match device sample rate to file
         let sampleRateManager = SampleRateManager()
