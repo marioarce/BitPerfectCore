@@ -8,6 +8,8 @@ public final class BitPerfectEngine {
     private var renderer: AudioRenderer
     private var device: AudioDevice?
     private var audioFile: AVAudioFile?
+    private var selectedFormat: AVAudioFormat?
+    private var deviceBufferSize: AVAudioFrameCount = 512
     private var isPlaying = false
     private var currentFrame: AVAudioFramePosition = 0
     private var playbackTimer: Timer?
@@ -78,7 +80,27 @@ public final class BitPerfectEngine {
             throw BitPerfectError.deviceNotFound
         }
         
-        try renderer.initialize(device: device, format: file.processingFormat, useExclusiveMode: useExclusiveMode)
+        // Detect device type and select appropriate format
+        let selectedFormat: AVAudioFormat
+        if device.isBuiltIn {
+            print("📱 Built-in device detected: \(device.name)")
+            print("   Using 32-bit float processing (device native format)")
+            selectedFormat = file.processingFormat
+        } else {
+            print("🎧 External DAC detected: \(device.name)")
+            print("   Using native file format for bit-perfect playback")
+            selectedFormat = file.fileFormat
+        }
+        
+        print("   Selected format: \(selectedFormat.sampleRate)Hz, \(selectedFormat.commonFormat.rawValue), \(selectedFormat.channelCount)ch")
+        
+        // Store selected format for use in feedAudioBuffers
+        self.selectedFormat = selectedFormat
+        
+        try renderer.initialize(device: device, format: selectedFormat, useExclusiveMode: useExclusiveMode)
+        
+        // Get the actual device buffer size from the renderer
+        self.deviceBufferSize = renderer.bufferSize
         
         try await startPlayback()
     }
@@ -101,12 +123,27 @@ public final class BitPerfectEngine {
     
     /// Feeds audio buffers to the renderer.
     private func feedAudioBuffers() async throws {
-        guard let file = audioFile else { return }
+        print("🔄 feedAudioBuffers: Starting buffer feed loop")
         
-        let bufferSize = AVAudioFrameCount(file.processingFormat.sampleRate * 0.1)
+        guard let file = audioFile else {
+            print("❌ feedAudioBuffers: audioFile is nil")
+            return
+        }
         
+        guard let format = selectedFormat else {
+            print("❌ feedAudioBuffers: selectedFormat is nil")
+            return
+        }
+        
+        print("📁 File: \(file.length) frames")
+        print("   File format: \(file.fileFormat.sampleRate)Hz, \(file.fileFormat.commonFormat.rawValue)")
+        print("   Selected format: \(format.sampleRate)Hz, \(format.commonFormat.rawValue)")
+        print("📦 Using device buffer size: \(deviceBufferSize) frames")
+        
+        var bufferCount = 0
         while isPlaying && currentFrame < file.length {
-            guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: bufferSize) else {
+            guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: deviceBufferSize) else {
+                print("❌ Failed to allocate PCM buffer")
                 throw BitPerfectError.operationFailed("Failed to allocate buffer")
             }
             
@@ -116,17 +153,30 @@ public final class BitPerfectEngine {
                 try file.read(into: buffer)
                 
                 if buffer.frameLength > 0 {
+                    bufferCount += 1
+                    if bufferCount <= 5 {
+                        print("📖 Read buffer #\(bufferCount): \(buffer.frameLength) frames from position \(currentFrame)")
+                    }
+                    
                     try renderer.enqueueBuffer(buffer)
                     currentFrame += AVAudioFramePosition(buffer.frameLength)
+                    
+                    if bufferCount <= 5 {
+                        print("✅ Buffer #\(bufferCount) enqueued successfully")
+                    }
                 } else {
+                    print("⚠️ Read 0 frames, ending feed loop")
                     break
                 }
             } catch {
+                print("❌ Error reading/enqueueing buffer: \(error)")
                 throw BitPerfectError.decodingError(underlying: error)
             }
             
             try await Task.sleep(nanoseconds: 50_000_000)
         }
+        
+        print("🏁 feedAudioBuffers: Loop ended. Total buffers fed: \(bufferCount)")
         
         if currentFrame >= file.length {
             await MainActor.run {

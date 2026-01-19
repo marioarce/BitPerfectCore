@@ -51,11 +51,19 @@ public final class AudioRenderer {
     /// Current audio format (sample rate, channels, bit depth)
     private var format: AVAudioFormat?
     
+    /// Device buffer size in frames
+    private var deviceBufferFrameSize: UInt32 = 512
+    
     /// Whether exclusive mode (hog mode) is active
     private var exclusiveMode = false
     
     /// Process ID that owns hog mode
     private var hogModePID: pid_t = 0
+    
+    /// The device's buffer size in frames
+    public var bufferSize: AVAudioFrameCount {
+        AVAudioFrameCount(deviceBufferFrameSize)
+    }
     
     /// Whether the renderer is currently in exclusive mode (hog mode).
     ///
@@ -128,14 +136,75 @@ public final class AudioRenderer {
         let sampleRateManager = SampleRateManager()
         try sampleRateManager.matchDeviceRate(device: device, to: format.sampleRate)
         
-        let bufferSize = UInt32(format.sampleRate * 0.1)
-        self.bufferManager = BufferManager(format: format, bufferSize: bufferSize, poolSize: 8)
+        // Get the device's actual IOBuffer size to match what IOProc will request
+        self.deviceBufferFrameSize = try getDeviceBufferSize(device: device)
+        print("🔧 Device IOBuffer size: \(deviceBufferFrameSize) frames")
+        
+        self.bufferManager = BufferManager(format: format, bufferSize: deviceBufferFrameSize, poolSize: 8)
         
         if useExclusiveMode {
             try enableExclusiveMode()
         }
         
         try setupIOProc()
+    }
+    
+    /// Gets the device's IOBuffer size in frames.
+    private func getDeviceBufferSize(device: AudioDevice) throws -> UInt32 {
+        var propertyAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyBufferFrameSize,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        
+        var bufferSize: UInt32 = 0
+        var dataSize = UInt32(MemoryLayout<UInt32>.size)
+        
+        let status = AudioObjectGetPropertyData(
+            device.id,
+            &propertyAddress,
+            0,
+            nil,
+            &dataSize,
+            &bufferSize
+        )
+        
+        guard status == noErr else {
+            print("⚠️ Failed to get device buffer size, using default: 512 frames")
+            return 512
+        }
+        
+        return bufferSize
+    }
+    
+    /// Configures the device's physical stream format to match the audio data format.
+    private func configureDeviceStreamFormat(device: AudioDevice, format: AVAudioFormat) throws {
+        guard let streamDesc = format.streamDescription.pointee as AudioStreamBasicDescription? else {
+            throw BitPerfectError.operationFailed("Invalid audio format")
+        }
+        
+        var propertyAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyStreamFormat,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        
+        var streamFormat = streamDesc
+        let status = AudioObjectSetPropertyData(
+            device.id,
+            &propertyAddress,
+            0,
+            nil,
+            UInt32(MemoryLayout<AudioStreamBasicDescription>.size),
+            &streamFormat
+        )
+        
+        if status != noErr {
+            print("⚠️ Failed to set device stream format: \(status)")
+            // Don't throw - continue with device's current format
+        } else {
+            print("✅ Device stream format configured: \(streamDesc.mBitsPerChannel)-bit, \(streamDesc.mFormatFlags)")
+        }
     }
     
     /// Enables exclusive mode (hog mode) for the device.
@@ -246,13 +315,44 @@ public final class AudioRenderer {
     }
     
     /// IOProc callback for rendering audio.
+    private var callbackCount = 0
     private func renderCallback(outputData: UnsafeMutablePointer<AudioBufferList>?, outputTime: UnsafePointer<AudioTimeStamp>?) -> OSStatus {
-        guard let outputData = outputData else { return noErr }
-        guard let bufferManager = bufferManager else { return noErr }
+        callbackCount += 1
+        
+        if callbackCount == 1 {
+            print("🎵 IOProc: FIRST CALLBACK RECEIVED!")
+        }
+        
+        if callbackCount <= 10 {
+            print("🎵 IOProc callback #\(callbackCount)")
+        }
+        
+        guard let outputData = outputData else {
+            if callbackCount <= 10 {
+                print("❌ IOProc: outputData is nil")
+            }
+            return noErr
+        }
+        guard let bufferManager = bufferManager else {
+            if callbackCount <= 10 {
+                print("❌ IOProc: bufferManager is nil")
+            }
+            return noErr
+        }
         
         let outputBufferList = UnsafeMutableAudioBufferListPointer(outputData)
         
+        if callbackCount <= 10 {
+            print("   Output buffers: \(outputBufferList.count)")
+            for i in 0..<outputBufferList.count {
+                print("   Buffer[\(i)]: mNumberChannels=\(outputBufferList[i].mNumberChannels), mDataByteSize=\(outputBufferList[i].mDataByteSize)")
+            }
+        }
+        
         guard let buffer = bufferManager.dequeueBuffer() else {
+            if callbackCount <= 10 {
+                print("⚠️ IOProc: Buffer underrun - filling with silence")
+            }
             for i in 0..<outputBufferList.count {
                 if let data = outputBufferList[i].mData {
                     memset(data, 0, Int(outputBufferList[i].mDataByteSize))
@@ -261,16 +361,29 @@ public final class AudioRenderer {
             return noErr
         }
         
+        if callbackCount <= 10 {
+            print("✅ IOProc: Buffer dequeued successfully")
+        }
+        
         let sourceBufferList = buffer.audioBufferListPointer
         
         for i in 0..<min(outputBufferList.count, sourceBufferList.count) {
             let sourceBuffer = sourceBufferList[i]
-            let destBuffer = outputBufferList[i]
             
-            let bytesToCopy = min(sourceBuffer.mDataByteSize, destBuffer.mDataByteSize)
+            let bytesToCopy = min(sourceBuffer.mDataByteSize, outputBufferList[i].mDataByteSize)
             
-            if let sourceData = sourceBuffer.mData, let destData = destBuffer.mData {
+            if callbackCount <= 10 {
+                print("   Copying \(bytesToCopy) bytes to buffer[\(i)]")
+            }
+            
+            if let sourceData = sourceBuffer.mData, let destData = outputBufferList[i].mData {
                 destData.copyMemory(from: sourceData, byteCount: Int(bytesToCopy))
+                // CRITICAL: Set the byte size in the AudioBufferList so CoreAudio knows how much data to play
+                outputBufferList[i].mDataByteSize = UInt32(bytesToCopy)
+                
+                if callbackCount <= 10 {
+                    print("   ✅ Buffer[\(i)] mDataByteSize set to \(bytesToCopy)")
+                }
             }
         }
         
@@ -320,6 +433,7 @@ public final class AudioRenderer {
     }
     
     /// Enqueues an audio buffer for rendering.
+    private var enqueueCount = 0
     public func enqueueBuffer(_ pcmBuffer: AVAudioPCMBuffer) throws {
         guard let bufferManager = bufferManager else {
             throw BitPerfectError.operationFailed("BufferManager not initialized")
@@ -331,6 +445,11 @@ public final class AudioRenderer {
         
         try buffer.copy(from: pcmBuffer)
         bufferManager.enqueueBuffer(buffer)
+        
+        enqueueCount += 1
+        if enqueueCount <= 5 {
+            print("📥 Buffer enqueued #\(enqueueCount): \(pcmBuffer.frameLength) frames")
+        }
     }
     
     /// Clears all queued buffers.
