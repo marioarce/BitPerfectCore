@@ -15,6 +15,7 @@ public final class BitPerfectEngine {
     private var playbackTimer: Timer?
     private var formatDetector: FormatDetector
     private var currentMetadata: AudioMetadata?
+    private var feedQueue = DispatchQueue(label: "com.bitperfect.feedqueue", qos: .userInitiated)
     
     private let stateSubject = CurrentValueSubject<PlaybackState, Never>(.stopped)
     
@@ -52,32 +53,46 @@ public final class BitPerfectEngine {
     }
     
     /// Plays an audio file.
-    public func play(url: URL, useExclusiveMode: Bool = true) async throws {
+    public func play(url: URL, useExclusiveMode: Bool = true, completion: ((Error?) -> Void)? = nil) {
         stop()
         
         let format = formatDetector.detectFormat(url: url)
         
         guard formatDetector.isSupported(format: format) else {
-            throw BitPerfectError.unsupportedFormat
+            completion?(BitPerfectError.unsupportedFormat)
+            return
         }
         
         guard let decoder = formatDetector.decoder(for: format) else {
-            throw BitPerfectError.unsupportedFormat
+            completion?(BitPerfectError.unsupportedFormat)
+            return
         }
         
-        let file = try decoder.decode(url: url)
-        self.currentMetadata = try? decoder.metadata(from: url)
+        let file: AVAudioFile
+        do {
+            file = try decoder.decode(url: url)
+            self.currentMetadata = try? decoder.metadata(from: url)
+        } catch {
+            completion?(error)
+            return
+        }
         
         self.audioFile = file
         self.currentFrame = 0
         
         if device == nil {
             let manager = AudioDeviceManager()
-            self.device = try manager.defaultOutputDevice()
+            do {
+                self.device = try manager.defaultOutputDevice()
+            } catch {
+                completion?(error)
+                return
+            }
         }
         
         guard let device = device else {
-            throw BitPerfectError.deviceNotFound
+            completion?(BitPerfectError.deviceNotFound)
+            return
         }
         
         // Detect device type and select appropriate format
@@ -97,16 +112,21 @@ public final class BitPerfectEngine {
         // Store selected format for use in feedAudioBuffers
         self.selectedFormat = selectedFormat
         
-        try renderer.initialize(device: device, format: selectedFormat, useExclusiveMode: useExclusiveMode)
-        
-        // Get the actual device buffer size from the renderer
-        self.deviceBufferSize = renderer.bufferSize
-        
-        try await startPlayback()
+        do {
+            try renderer.initialize(device: device, format: selectedFormat, useExclusiveMode: useExclusiveMode)
+            
+            // Get the actual device buffer size from the renderer
+            self.deviceBufferSize = renderer.bufferSize
+            
+            try startPlayback()
+            completion?(nil)
+        } catch {
+            completion?(error)
+        }
     }
     
     /// Starts playback.
-    private func startPlayback() async throws {
+    private func startPlayback() throws {
         guard audioFile != nil else {
             throw BitPerfectError.operationFailed("No audio file loaded")
         }
@@ -116,13 +136,13 @@ public final class BitPerfectEngine {
         
         try renderer.start()
         
-        Task {
-            try await feedAudioBuffers()
+        feedQueue.async { [weak self] in
+            self?.feedAudioBuffers()
         }
     }
     
     /// Feeds audio buffers to the renderer.
-    private func feedAudioBuffers() async throws {
+    private func feedAudioBuffers() {
         print("🔄 feedAudioBuffers: Starting buffer feed loop")
         
         guard let file = audioFile else {
@@ -144,7 +164,7 @@ public final class BitPerfectEngine {
         while isPlaying && currentFrame < file.length {
             guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: deviceBufferSize) else {
                 print("❌ Failed to allocate PCM buffer")
-                throw BitPerfectError.operationFailed("Failed to allocate buffer")
+                return
             }
             
             file.framePosition = currentFrame
@@ -170,18 +190,18 @@ public final class BitPerfectEngine {
                 }
             } catch {
                 print("❌ Error reading/enqueueing buffer: \(error)")
-                throw BitPerfectError.decodingError(underlying: error)
+                return
             }
             
-            try await Task.sleep(nanoseconds: 50_000_000)
+            Thread.sleep(forTimeInterval: 0.05)
         }
         
         print("🏁 feedAudioBuffers: Loop ended. Total buffers fed: \(bufferCount)")
         
         if currentFrame >= file.length {
-            await MainActor.run {
-                stateSubject.send(.finished)
-                isPlaying = false
+            DispatchQueue.main.async { [weak self] in
+                self?.stateSubject.send(.finished)
+                self?.isPlaying = false
             }
         }
     }
@@ -197,7 +217,7 @@ public final class BitPerfectEngine {
     }
     
     /// Resumes playback.
-    public func resume() async throws {
+    public func resume() throws {
         guard !isPlaying, audioFile != nil else { return }
         
         isPlaying = true
@@ -205,8 +225,8 @@ public final class BitPerfectEngine {
         
         try renderer.start()
         
-        Task {
-            try await feedAudioBuffers()
+        feedQueue.async { [weak self] in
+            self?.feedAudioBuffers()
         }
     }
     
