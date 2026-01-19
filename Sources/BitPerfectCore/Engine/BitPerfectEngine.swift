@@ -95,25 +95,25 @@ public final class BitPerfectEngine {
             return
         }
         
-        // Detect device type and select appropriate format
+        // TEMPORARY: Use processingFormat to verify playback works
+        // TODO: Implement ExtAudioFileRead for true bit-perfect playback
         let selectedFormat: AVAudioFormat
         if device.isOpticalOutput {
             print("💿 Optical digital output detected: \(device.name)")
-            print("   Using native file format for bit-perfect playback")
-            selectedFormat = file.fileFormat
+            print("   TEMPORARY: Using processingFormat (32-bit float) - NOT bit-perfect yet")
+            selectedFormat = file.processingFormat
         } else if device.isBuiltIn {
             print("📱 Built-in device detected: \(device.name)")
-            print("   Using 32-bit float processing (device native format)")
+            print("   Using processingFormat (32-bit float)")
             selectedFormat = file.processingFormat
         } else {
             print("🎧 External DAC detected: \(device.name)")
-            print("   Using native file format for bit-perfect playback")
-            selectedFormat = file.fileFormat
+            print("   TEMPORARY: Using processingFormat (32-bit float) - NOT bit-perfect yet")
+            selectedFormat = file.processingFormat
         }
         
-        print("   Selected format: \(selectedFormat.sampleRate)Hz, \(selectedFormat.commonFormat.rawValue), \(selectedFormat.channelCount)ch")
+        print("   File format: \(selectedFormat.sampleRate)Hz, \(selectedFormat.commonFormat.rawValue), \(selectedFormat.channelCount)ch")
         
-        // Store selected format for use in feedAudioBuffers
         self.selectedFormat = selectedFormat
         
         do {
