@@ -97,7 +97,11 @@ public final class BitPerfectEngine {
         
         // Detect device type and select appropriate format
         let selectedFormat: AVAudioFormat
-        if device.isBuiltIn {
+        if device.isOpticalOutput {
+            print("💿 Optical digital output detected: \(device.name)")
+            print("   Using native file format for bit-perfect playback")
+            selectedFormat = file.fileFormat
+        } else if device.isBuiltIn {
             print("📱 Built-in device detected: \(device.name)")
             print("   Using 32-bit float processing (device native format)")
             selectedFormat = file.processingFormat
