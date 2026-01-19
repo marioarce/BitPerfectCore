@@ -8,7 +8,6 @@ public final class BitPerfectEngine {
     private var audioUnitRenderer: AudioUnitRenderer?
     private var device: AudioDevice?
     private var currentFileURL: URL?
-    private var totalFrames: Int64 = 0
     private var isPlaying = false
     private var formatDetector: FormatDetector
     private var currentMetadata: AudioMetadata?
@@ -20,14 +19,11 @@ public final class BitPerfectEngine {
     }
     
     public var currentTime: TimeInterval {
-        // TODO: Implement position tracking with AudioUnit
-        return 0
+        return audioUnitRenderer?.currentPosition ?? 0
     }
     
     public var duration: TimeInterval {
-        guard let renderer = audioUnitRenderer, totalFrames > 0 else { return 0 }
-        // Get sample rate from renderer or use default
-        return Double(totalFrames) / 44100.0 // TODO: Get actual sample rate
+        return audioUnitRenderer?.duration ?? 0
     }
     
     public var isExclusiveMode: Bool {
@@ -108,9 +104,6 @@ public final class BitPerfectEngine {
             try renderer.initialize(device: device, fileURL: url, useExclusiveMode: useExclusiveMode)
             self.audioUnitRenderer = renderer
             
-            // Get total frames for duration calculation
-            self.totalFrames = try renderer.getTotalFrames()
-            
             // Start playback
             try renderer.start()
             
@@ -151,13 +144,15 @@ public final class BitPerfectEngine {
         audioUnitRenderer?.stop()
         audioUnitRenderer = nil
         currentFileURL = nil
-        totalFrames = 0
     }
     
     /// Seeks to a specific time.
     public func seek(to position: TimeInterval) throws {
-        // TODO: Implement seeking with ExtAudioFileSeek
-        throw BitPerfectError.operationFailed("Seeking not yet implemented for AudioUnit renderer")
+        guard let renderer = audioUnitRenderer else {
+            throw BitPerfectError.operationFailed("No audio renderer available")
+        }
+        
+        try renderer.seek(to: position)
     }
 }
 

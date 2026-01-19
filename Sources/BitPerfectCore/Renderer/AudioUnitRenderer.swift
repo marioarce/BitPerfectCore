@@ -22,9 +22,22 @@ public final class AudioUnitRenderer {
     private var fileFormat: AudioStreamBasicDescription
     private var isRunning = false
     private var exclusiveMode = false
+    private var currentFrame: Int64 = 0
+    private var totalFrames: Int64 = 0
+    private let positionLock = NSLock()
     
     public var isExclusiveMode: Bool {
         exclusiveMode
+    }
+    
+    public var currentPosition: TimeInterval {
+        positionLock.lock()
+        defer { positionLock.unlock() }
+        return Double(currentFrame) / fileFormat.mSampleRate
+    }
+    
+    public var duration: TimeInterval {
+        return Double(totalFrames) / fileFormat.mSampleRate
     }
     
     public init() {
@@ -140,6 +153,23 @@ public final class AudioUnitRenderer {
         }
         
         print("✅ ExtAudioFile configured for bit-perfect reading")
+        
+        // Get total frames for duration and seeking
+        var frameLength: Int64 = 0
+        propertySize = UInt32(MemoryLayout<Int64>.size)
+        status = ExtAudioFileGetProperty(
+            file,
+            kExtAudioFileProperty_FileLengthFrames,
+            &propertySize,
+            &frameLength
+        )
+        guard status == noErr else {
+            throw BitPerfectError.operationFailed("Failed to get file length: \(status)")
+        }
+        self.totalFrames = frameLength
+        self.currentFrame = 0
+        
+        print("📊 File length: \(frameLength) frames (\(Double(frameLength) / clientFormat.mSampleRate) seconds)")
         
         // Match device sample rate to file
         let sampleRateManager = SampleRateManager()
@@ -290,6 +320,11 @@ public final class AudioUnitRenderer {
             return noErr
         }
         
+        // Update playback position
+        positionLock.lock()
+        currentFrame += Int64(frameCount)
+        positionLock.unlock()
+        
         // If we read fewer frames than requested, we've reached the end
         if frameCount < inNumberFrames {
             // Fill remaining with silence
@@ -401,25 +436,29 @@ public final class AudioUnitRenderer {
         }
     }
     
-    /// Get total frames in the audio file
-    public func getTotalFrames() throws -> Int64 {
+    /// Seek to a specific time position
+    public func seek(to time: TimeInterval) throws {
         guard let file = extAudioFile else {
             throw BitPerfectError.operationFailed("Audio file not open")
         }
         
-        var frameLength: Int64 = 0
-        var propertySize = UInt32(MemoryLayout<Int64>.size)
-        let status = ExtAudioFileGetProperty(
-            file,
-            kExtAudioFileProperty_FileLengthFrames,
-            &propertySize,
-            &frameLength
-        )
+        // Convert time to frame position
+        let targetFrame = Int64(time * fileFormat.mSampleRate)
         
+        // Clamp to valid range
+        let clampedFrame = max(0, min(targetFrame, totalFrames))
+        
+        // Seek in the file
+        let status = ExtAudioFileSeek(file, clampedFrame)
         guard status == noErr else {
-            throw BitPerfectError.operationFailed("Failed to get file length: \(status)")
+            throw BitPerfectError.operationFailed("Failed to seek: \(status)")
         }
         
-        return frameLength
+        // Update position
+        positionLock.lock()
+        currentFrame = clampedFrame
+        positionLock.unlock()
+        
+        print("⏩ Seeked to \(time)s (frame \(clampedFrame))")
     }
 }
