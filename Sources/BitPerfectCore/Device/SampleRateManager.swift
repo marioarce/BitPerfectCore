@@ -15,21 +15,73 @@ public final class SampleRateManager {
         return audioFile.fileFormat.sampleRate
     }
     
-    /// Matches the device sample rate to the source sample rate.
+    /// Matches the device format to the source format (sample rate + bit depth).
+    /// This is the proper way to configure a device for bit-perfect playback.
     public func matchDeviceRate(device: AudioDevice, to sampleRate: Double) throws {
+        print("🔧 Attempting to set device sample rate to \(sampleRate)Hz")
+        print("   Device supported rates: \(device.supportedSampleRates)")
+        
         guard device.supports(sampleRate: sampleRate) else {
+            print("❌ Sample rate \(sampleRate)Hz NOT supported by device!")
             throw BitPerfectError.unsupportedSampleRate(
                 requested: sampleRate,
                 supported: device.supportedSampleRates
             )
         }
         
+        // Note: This only sets sample rate, not complete format
+        // For bit-perfect playback, use setDevicePhysicalFormat instead
         try setDeviceSampleRate(device.id, sampleRate: sampleRate)
+        print("✅ Device sample rate set to \(sampleRate)Hz")
     }
     
     /// Validates that a device supports the specified sample rate.
     public func validateCompatibility(device: AudioDevice, sampleRate: Double) -> Bool {
         device.supports(sampleRate: sampleRate)
+    }
+    
+    /// Finds the nearest supported sample rate for a device.
+    /// If the requested rate is supported, returns it unchanged.
+    /// Otherwise, returns the highest supported rate that is lower than the requested rate.
+    public func findNearestSupportedRate(device: AudioDevice, requestedRate: Double) -> Double? {
+        let supportedRates = device.supportedSampleRates.sorted()
+        
+        // If the requested rate is supported, use it
+        if supportedRates.contains(requestedRate) {
+            return requestedRate
+        }
+        
+        // Find the highest supported rate that is lower than requested
+        // This is the best option for downsampling (e.g., 192kHz -> 96kHz)
+        let lowerRates = supportedRates.filter { $0 < requestedRate }
+        if let bestRate = lowerRates.last {
+            return bestRate
+        }
+        
+        // If no lower rate exists, use the lowest supported rate
+        return supportedRates.first
+    }
+    
+    /// Matches the device sample rate to the source, with automatic downsampling if needed.
+    /// Returns the actual sample rate that will be used (may differ from requested if downsampled).
+    public func matchDeviceRateWithDownsampling(device: AudioDevice, requestedRate: Double) throws -> Double {
+        // Check if the requested rate is supported
+        if device.supports(sampleRate: requestedRate) {
+            try setDeviceSampleRate(device.id, sampleRate: requestedRate)
+            return requestedRate
+        }
+        
+        // Find nearest supported rate
+        guard let targetRate = findNearestSupportedRate(device: device, requestedRate: requestedRate) else {
+            throw BitPerfectError.unsupportedSampleRate(
+                requested: requestedRate,
+                supported: device.supportedSampleRates
+            )
+        }
+        
+        print("⚠️ Sample rate \(requestedRate)Hz not supported, downsampling to \(targetRate)Hz")
+        try setDeviceSampleRate(device.id, sampleRate: targetRate)
+        return targetRate
     }
     
     /// Gets the current sample rate of a device.
@@ -115,7 +167,7 @@ public final class SampleRateManager {
     
     // MARK: - Private Methods
     
-    private func setDeviceSampleRate(_ deviceID: AudioDeviceID, sampleRate: Double) throws {
+    public func setDeviceSampleRate(_ deviceID: AudioDeviceID, sampleRate: Double) throws {
         var propertyAddress = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyNominalSampleRate,
             mScope: kAudioObjectPropertyScopeGlobal,
@@ -135,6 +187,37 @@ public final class SampleRateManager {
         if status != noErr {
             return
         }
+        
+        Thread.sleep(forTimeInterval: 0.2)
+    }
+    
+    /// Sets the complete physical format of the device (sample rate + bit depth + channels)
+    /// This is the proper way to configure a device for bit-perfect playback
+    public func setDevicePhysicalFormat(_ deviceID: AudioDeviceID, format: AudioStreamBasicDescription) throws {
+        var propertyAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyStreamFormat,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        
+        var deviceFormat = format
+        let status = AudioObjectSetPropertyData(
+            deviceID,
+            &propertyAddress,
+            0,
+            nil,
+            UInt32(MemoryLayout<AudioStreamBasicDescription>.size),
+            &deviceFormat
+        )
+        
+        guard status == noErr else {
+            print("⚠️ Failed to set device physical format: \(status)")
+            print("   Requested: \(format.mSampleRate)Hz, \(format.mBitsPerChannel)-bit, \(format.mChannelsPerFrame)ch")
+            throw BitPerfectError.operationFailed("Failed to set device physical format: \(status)")
+        }
+        
+        print("✅ Device physical format set:")
+        print("   \(deviceFormat.mSampleRate)Hz, \(deviceFormat.mBitsPerChannel)-bit, \(deviceFormat.mChannelsPerFrame)ch")
         
         Thread.sleep(forTimeInterval: 0.2)
     }

@@ -53,28 +53,16 @@ public struct AudioDevice: Identifiable, Equatable, Hashable {
         isOutput && !supportedSampleRates.isEmpty && !supportedBitDepths.isEmpty
     }
     
-    /// Detects if this is an optical digital output (Toslink/SPDIF).
-    /// Optical outputs are bit-perfect capable even when part of "Built-in Output".
-    public var isOpticalOutput: Bool {
-        // Check data source for optical/digital indicators
+    /// Detects if this is a built-in Mac device (speakers/headphone jack).
+    /// Built-in devices typically operate in 32-bit float and cannot achieve true bit-perfect playback.
+    /// Note: Digital/optical outputs are NOT considered built-in even if part of "Built-in Output".
+    public var isBuiltIn: Bool {
+        // Check data source - if it's digital/optical, it's NOT built-in for audio purposes
         if let dataSource = getDataSource() {
             let sourceLower = dataSource.lowercased()
             if sourceLower.contains("optical") || sourceLower.contains("digital") {
-                print("🔍 Detected optical output via data source: \(dataSource)")
-                return true
+                return false
             }
-        }
-        
-        return false
-    }
-    
-    /// Detects if this is a built-in Mac device (speakers/headphone jack).
-    /// Built-in devices typically operate in 32-bit float and cannot achieve true bit-perfect playback.
-    /// Note: Optical output is NOT considered built-in for audio purposes.
-    public var isBuiltIn: Bool {
-        // If it's optical output, it's NOT built-in for our purposes
-        if isOpticalOutput {
-            return false
         }
         
         // Built-in devices have specific UIDs containing "BuiltIn"
@@ -92,7 +80,7 @@ public struct AudioDevice: Identifiable, Equatable, Hashable {
     }
     
     /// Gets the device's current data source (e.g., "Optical", "Internal Speakers").
-    private func getDataSource() -> String? {
+    public func getDataSource() -> String? {
         var propertyAddress = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyDataSource,
             mScope: kAudioDevicePropertyScopeOutput,

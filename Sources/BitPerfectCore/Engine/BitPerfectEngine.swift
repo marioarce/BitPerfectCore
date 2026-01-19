@@ -11,6 +11,8 @@ public final class BitPerfectEngine {
     private var isPlaying = false
     private var formatDetector: FormatDetector
     private var currentMetadata: AudioMetadata?
+    private var originalSampleRateValue: Double = 0
+    private var playbackSampleRateValue: Double = 0
     
     private let stateSubject = CurrentValueSubject<PlaybackState, Never>(.stopped)
     
@@ -32,6 +34,18 @@ public final class BitPerfectEngine {
     
     public var metadata: AudioMetadata? {
         currentMetadata
+    }
+    
+    public var originalSampleRate: Double {
+        originalSampleRateValue
+    }
+    
+    public var playbackSampleRate: Double {
+        playbackSampleRateValue
+    }
+    
+    public var isDownsampled: Bool {
+        originalSampleRateValue > 0 && playbackSampleRateValue > 0 && originalSampleRateValue != playbackSampleRateValue
     }
     
     public init() {
@@ -84,24 +98,59 @@ public final class BitPerfectEngine {
             return
         }
         
-        // Log device type
-        if device.isOpticalOutput {
-            print("💿 Optical digital output detected: \(device.name)")
-            print("✨ TRUE bit-perfect playback mode")
-        } else if device.isBuiltIn {
-            print("📱 Built-in device detected: \(device.name)")
-            print("✨ TRUE bit-perfect playback mode")
+        // Log device info (detailed logging happens in AudioUnitRenderer.initialize)
+        print("✨ TRUE bit-perfect playback mode")
+        
+        // Detect file sample rate
+        let sampleRateManager = SampleRateManager()
+        let fileSampleRate: Double
+        do {
+            fileSampleRate = try sampleRateManager.detectSourceRate(from: url)
+            self.originalSampleRateValue = fileSampleRate
+        } catch {
+            completion?(error)
+            return
+        }
+        
+        // Check if downsampling is needed
+        let targetSampleRate: Double?
+        if !device.supports(sampleRate: fileSampleRate) {
+            // Find nearest supported rate for downsampling
+            do {
+                let downsampledRate = try sampleRateManager.matchDeviceRateWithDownsampling(
+                    device: device,
+                    requestedRate: fileSampleRate
+                )
+                targetSampleRate = downsampledRate
+                self.playbackSampleRateValue = downsampledRate
+            } catch {
+                completion?(error)
+                return
+            }
         } else {
-            print("🎧 External DAC detected: \(device.name)")
-            print("✨ TRUE bit-perfect playback mode")
+            targetSampleRate = nil
+            self.playbackSampleRateValue = fileSampleRate
+            // Match device rate to file rate
+            do {
+                try sampleRateManager.matchDeviceRate(device: device, to: fileSampleRate)
+            } catch {
+                completion?(error)
+                return
+            }
         }
         
         // Create AudioUnitRenderer for TRUE bit-perfect playback
         let renderer = AudioUnitRenderer()
         
         do {
-            // Initialize with file URL - renderer will read directly with ExtAudioFileRead
-            try renderer.initialize(device: device, fileURL: url, useExclusiveMode: useExclusiveMode)
+            // Initialize with file URL, metadata, and optional target sample rate for downsampling
+            try renderer.initialize(
+                device: device,
+                fileURL: url,
+                metadata: self.currentMetadata,
+                useExclusiveMode: useExclusiveMode,
+                targetSampleRate: targetSampleRate
+            )
             self.audioUnitRenderer = renderer
             
             // Start playback

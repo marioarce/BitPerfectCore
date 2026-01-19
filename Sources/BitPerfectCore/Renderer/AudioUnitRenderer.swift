@@ -25,6 +25,8 @@ public final class AudioUnitRenderer {
     private var currentFrame: Int64 = 0
     private var totalFrames: Int64 = 0
     private let positionLock = NSLock()
+    private var isFirstRenderCallback = true
+    private var renderCallbackCount = 0
     
     public var isExclusiveMode: Bool {
         exclusiveMode
@@ -61,8 +63,49 @@ public final class AudioUnitRenderer {
     }
     
     /// Initialize the renderer with a device and audio file for TRUE bit-perfect playback.
-    public func initialize(device: AudioDevice, fileURL: URL, useExclusiveMode: Bool = true) throws {
+    /// - Parameters:
+    ///   - device: The audio device to use
+    ///   - fileURL: The URL of the audio file
+    ///   - metadata: Optional audio metadata with accurate bit depth information
+    ///   - useExclusiveMode: Whether to use exclusive mode
+    ///   - targetSampleRate: Optional target sample rate for downsampling. If nil, uses file's native rate.
+    public func initialize(device: AudioDevice, fileURL: URL, metadata: AudioMetadata? = nil, useExclusiveMode: Bool = true, targetSampleRate: Double? = nil) throws {
         self.device = device
+        self.isFirstRenderCallback = true  // Reset for new file
+        self.renderCallbackCount = 0  // Reset callback counter
+        
+        // Log comprehensive device information for debugging
+        print("🎧 ═══════════════════════════════════════════════════════")
+        print("🎧 AUDIO DEVICE INFORMATION")
+        print("🎧 ═══════════════════════════════════════════════════════")
+        print("   Name: \(device.name)")
+        print("   Manufacturer: \(device.manufacturer)")
+        print("   UID: \(device.uid)")
+        print("   Device ID: \(device.id)")
+        print("   Channels: \(device.channels)")
+        print("   Is Default: \(device.isDefault)")
+        print("   Is Built-in: \(device.isBuiltIn)")
+        
+        // Show current data source if available
+        if let dataSource = device.getDataSource() {
+            print("   Current Data Source: \(dataSource)")
+            
+            // Identify output type based on data source
+            let sourceLower = dataSource.lowercased()
+            if sourceLower.contains("optical") || sourceLower.contains("digital") {
+                print("   Output Type: Digital/Optical (S/PDIF)")
+            } else if sourceLower.contains("internal") || sourceLower.contains("speaker") {
+                print("   Output Type: Built-in Analog")
+            } else if sourceLower.contains("headphone") {
+                print("   Output Type: Headphone Jack")
+            } else {
+                print("   Output Type: \(dataSource)")
+            }
+        }
+        
+        print("   Supported Sample Rates: \(device.supportedSampleRates.map { "\($0)Hz" }.joined(separator: ", "))")
+        print("   Supported Bit Depths: \(device.supportedBitDepths.map { "\($0)-bit" }.joined(separator: ", "))")
+        print("🎧 ═══════════════════════════════════════════════════════")
         
         // Open audio file with ExtAudioFile API
         var audioFile: ExtAudioFileRef?
@@ -103,32 +146,32 @@ public final class AudioUnitRenderer {
         } else {
             // Compressed format (FLAC, ALAC) - get the decompressed PCM format
             // This is still bit-perfect because we're getting the exact PCM data
+            
+            // Use metadata bit depth if available (most accurate for compressed formats)
+            let bitDepth: UInt32
+            if let metadataBitDepth = metadata?.bitDepth, metadataBitDepth > 0 {
+                bitDepth = UInt32(metadataBitDepth)
+                print("📖 Using metadata bit depth: \(bitDepth)-bit")
+            } else if fileASBD.mBitsPerChannel > 0 {
+                bitDepth = fileASBD.mBitsPerChannel
+                print("📖 Using file format bit depth: \(bitDepth)-bit")
+            } else {
+                // Fallback to 24-bit for compressed formats (safer than 16-bit)
+                bitDepth = 24
+                print("⚠️ Bit depth unknown, defaulting to 24-bit for compressed format")
+            }
+            
             clientFormat = AudioStreamBasicDescription(
                 mSampleRate: fileASBD.mSampleRate,
                 mFormatID: kAudioFormatLinearPCM,
                 mFormatFlags: kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
-                mBytesPerPacket: 4,  // Will be updated based on actual format
+                mBytesPerPacket: 0,  // Will be updated based on actual format
                 mFramesPerPacket: 1,
-                mBytesPerFrame: 4,   // Will be updated based on actual format
+                mBytesPerFrame: 0,   // Will be updated based on actual format
                 mChannelsPerFrame: fileASBD.mChannelsPerFrame,
-                mBitsPerChannel: 16, // Default to 16-bit, will be updated if needed
+                mBitsPerChannel: bitDepth,
                 mReserved: 0
             )
-            
-            // Try to get the actual bit depth from file properties
-            // For FLAC, this gives us the original PCM bit depth
-            var bitDepth: UInt32 = 16
-            var bitDepthSize = UInt32(MemoryLayout<UInt32>.size)
-            let bitDepthStatus = ExtAudioFileGetProperty(
-                file,
-                kExtAudioFileProperty_FileDataFormat,
-                &bitDepthSize,
-                &bitDepth
-            )
-            
-            if bitDepthStatus == noErr && fileASBD.mBitsPerChannel > 0 {
-                clientFormat.mBitsPerChannel = fileASBD.mBitsPerChannel
-            }
             
             // Update bytes per frame and packet
             let bytesPerSample = (clientFormat.mBitsPerChannel + 7) / 8
@@ -139,9 +182,15 @@ public final class AudioUnitRenderer {
             print("   Decompressed: \(clientFormat.mSampleRate)Hz, \(clientFormat.mBitsPerChannel)-bit, \(clientFormat.mChannelsPerFrame)ch")
         }
         
+        // Apply sample rate downsampling if targetSampleRate is provided
+        if let targetRate = targetSampleRate, targetRate != clientFormat.mSampleRate {
+            print("🔄 Downsampling from \(clientFormat.mSampleRate)Hz to \(targetRate)Hz")
+            clientFormat.mSampleRate = targetRate
+        }
+        
         self.fileFormat = clientFormat
         
-        // Set client format for ExtAudioFile
+        // Set client format for ExtAudioFile (with downsampling if applicable)
         status = ExtAudioFileSetProperty(
             file,
             kExtAudioFileProperty_ClientDataFormat,
@@ -152,9 +201,8 @@ public final class AudioUnitRenderer {
             throw BitPerfectError.operationFailed("Failed to set client format: \(status)")
         }
         
-        print("✅ ExtAudioFile configured for bit-perfect reading")
-        
-        // Get total frames for duration and seeking
+        // CRITICAL: Get total frames AFTER setting client format
+        // When downsampling, ExtAudioFile adjusts the frame count to match the client rate
         var frameLength: Int64 = 0
         propertySize = UInt32(MemoryLayout<Int64>.size)
         status = ExtAudioFileGetProperty(
@@ -166,14 +214,26 @@ public final class AudioUnitRenderer {
         guard status == noErr else {
             throw BitPerfectError.operationFailed("Failed to get file length: \(status)")
         }
+        
+        // If downsampling, adjust frame count to match client sample rate
+        if let targetRate = targetSampleRate, targetRate != fileASBD.mSampleRate {
+            let ratio = targetRate / fileASBD.mSampleRate
+            frameLength = Int64(Double(frameLength) * ratio)
+            print("📊 Adjusted frame count for downsampling: \(frameLength) frames")
+        }
+        
         self.totalFrames = frameLength
         self.currentFrame = 0
         
         print("📊 File length: \(frameLength) frames (\(Double(frameLength) / clientFormat.mSampleRate) seconds)")
         
-        // Match device sample rate to file
+        // Set device physical format to match file format (sample rate + bit depth + channels)
+        // This is the proper way to configure the device for bit-perfect playback
         let sampleRateManager = SampleRateManager()
-        try sampleRateManager.matchDeviceRate(device: device, to: fileASBD.mSampleRate)
+        print("🔧 Configuring device physical format:")
+        print("   Target: \(clientFormat.mSampleRate)Hz, \(clientFormat.mBitsPerChannel)-bit, \(clientFormat.mChannelsPerFrame)ch")
+        
+        try sampleRateManager.setDevicePhysicalFormat(device.id, format: clientFormat)
         
         // Enable exclusive mode for bit-perfect playback
         if useExclusiveMode {
@@ -185,6 +245,15 @@ public final class AudioUnitRenderer {
     }
     
     private func setupAudioUnit() throws {
+        // Format has already been adjusted for optical output if needed
+        // Just set up AudioUnit with the configured format
+        try setupAudioUnitWithFormat(fileFormat)
+        
+        print("✅ AudioUnit configured with format:")
+        print("   \(fileFormat.mSampleRate)Hz, \(fileFormat.mBitsPerChannel)-bit, \(fileFormat.mChannelsPerFrame)ch")
+    }
+    
+    private func setupAudioUnitWithFormat(_ format: AudioStreamBasicDescription) throws {
         guard let device = device else {
             throw BitPerfectError.deviceNotConfigurable
         }
@@ -238,13 +307,12 @@ public final class AudioUnitRenderer {
             throw BitPerfectError.operationFailed("Failed to set device: \(status)")
         }
         
-        // CRITICAL: Set stream format to file's NATIVE format (bit-perfect)
-        // This tells AudioUnit to expect data in the file's native format
-        var streamFormat = fileFormat
+        // Set stream format
+        var streamFormat = format
         status = AudioUnitSetProperty(
             audioUnit,
             kAudioUnitProperty_StreamFormat,
-            kAudioUnitScope_Input, // Input to AudioUnit = our render callback output
+            kAudioUnitScope_Input,
             0,
             &streamFormat,
             UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
@@ -252,9 +320,6 @@ public final class AudioUnitRenderer {
         guard status == noErr else {
             throw BitPerfectError.operationFailed("Failed to set stream format: \(status)")
         }
-        
-        print("✅ AudioUnit configured with native format:")
-        print("   \(streamFormat.mSampleRate)Hz, \(streamFormat.mBitsPerChannel)-bit, \(streamFormat.mChannelsPerFrame)ch")
         
         // Set render callback
         var callbackStruct = AURenderCallbackStruct(
@@ -304,20 +369,66 @@ public final class AudioUnitRenderer {
             return noErr
         }
         
+        let bufferList = UnsafeMutableAudioBufferListPointer(ioData)
+        
+        // Log first few callbacks for debugging
+        if renderCallbackCount < 5 {
+            renderCallbackCount += 1
+            print("🎵 Render callback #\(renderCallbackCount):")
+            print("   Requested frames: \(inNumberFrames)")
+            print("   Buffer count: \(bufferList.count)")
+            print("   Sample rate: \(fileFormat.mSampleRate)Hz")
+            print("   Current position: \(currentFrame)/\(totalFrames)")
+            for i in 0..<bufferList.count {
+                print("   Buffer[\(i)] size: \(bufferList[i].mDataByteSize) bytes")
+            }
+        }
+        
         // Read audio data directly from file in native format (bit-perfect)
         var frameCount = inNumberFrames
         let status = ExtAudioFileRead(file, &frameCount, ioData)
         
         if status != noErr {
-            print("⚠️ ExtAudioFileRead error: \(status)")
+            print("⚠️ ExtAudioFileRead error: \(status) at frame \(currentFrame)")
             // Fill with silence on error
-            let bufferList = UnsafeMutableAudioBufferListPointer(ioData)
             for i in 0..<bufferList.count {
                 if let data = bufferList[i].mData {
                     memset(data, 0, Int(bufferList[i].mDataByteSize))
                 }
             }
             return noErr
+        }
+        
+        // Log if we got zero frames (unexpected)
+        if frameCount == 0 && currentFrame < totalFrames {
+            print("⚠️ ExtAudioFileRead returned 0 frames at position \(currentFrame)/\(totalFrames)")
+        }
+        
+        // Check if buffer contains actual audio data (first few callbacks only)
+        if renderCallbackCount <= 5 {
+            var hasNonZeroData = false
+            for i in 0..<bufferList.count {
+                if let data = bufferList[i].mData {
+                    let bytes = data.assumingMemoryBound(to: UInt8.self)
+                    let byteCount = Int(bufferList[i].mDataByteSize)
+                    // Check first 100 bytes for non-zero data
+                    for j in 0..<min(byteCount, 100) {
+                        if bytes[j] != 0 {
+                            hasNonZeroData = true
+                            break
+                        }
+                    }
+                }
+            }
+            
+            // print("   Frames read: \(frameCount)") // disabled
+            
+            // Only log when buffer has NO data (silence) to reduce log clutter
+            if !hasNonZeroData {
+                print("   Buffer has audio data: NO ❌ (silence)")
+            }
+            // Uncomment below to see all buffer states (creates lots of log entries):
+            // print("   Buffer has audio data: \(hasNonZeroData ? "YES ✅" : "NO ❌ (silence)")")
         }
         
         // Update playback position
