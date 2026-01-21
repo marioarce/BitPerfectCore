@@ -199,6 +199,53 @@ public final class BitPerfectEngine {
             stateSubject.send(.playing)
             
             completion?(nil)
+        } catch let error as BitPerfectError {
+            // Handle device format rejection - try next lower supported rate
+            if case .deviceFormatRejected(let requested, let actual) = error {
+                print("🔄 Device format rejected (\(requested)Hz → \(actual)Hz)")
+                
+                // Get device supported rates in descending order
+                let supportedRates = device.supportedSampleRates.sorted(by: >)
+                print("   Device supported rates: \(supportedRates.map { "\($0)Hz" }.joined(separator: ", "))")
+                
+                // Find next lower rate than what we requested
+                // If no lower rate available, use 48kHz as last resort
+                let fallbackRate = supportedRates.first { $0 < requested } ?? 48000.0
+                
+                print("   Retrying with \(fallbackRate)Hz fallback...")
+                
+                do {
+                    // Reinitialize with calculated fallback rate
+                    try renderer.initialize(
+                        device: device,
+                        fileURL: url,
+                        metadata: self.currentMetadata,
+                        useExclusiveMode: useExclusiveMode,
+                        targetSampleRate: fallbackRate
+                    )
+                    self.audioUnitRenderer = renderer
+                    
+                    // Start playback
+                    try renderer.start()
+                    
+                    // Cache the limitation for future playback
+                    renderer.cacheDeviceLimitation(maxSampleRate: fallbackRate)
+                    
+                    // Update playback sample rate
+                    self.playbackSampleRateValue = fallbackRate
+                    
+                    isPlaying = true
+                    stateSubject.send(.playing)
+                    
+                    print("✅ Automatic fallback successful - playing at \(fallbackRate)Hz")
+                    completion?(nil)
+                } catch {
+                    print("❌ Automatic fallback failed: \(error)")
+                    completion?(error)
+                }
+            } else {
+                completion?(error)
+            }
         } catch {
             completion?(error)
         }

@@ -19,6 +19,14 @@ public final class AudioUnitRenderer {
     // Device capability cache for persistent learning
     private static var deviceLimitations: [String: Double] = [:]
     
+    // MARK: - Constants for Silence Detection (CURRENTLY DISABLED)
+    // These constants are preserved for future re-enablement of silence detection
+    // once proper S/PDIF device capability detection is implemented
+    private static let INITIAL_BUFFER_GRACE_PERIOD = 20  // Skip first N callbacks for pipeline initialization
+    private static let SILENT_BUFFER_FAILURE_THRESHOLD = 100  // Consecutive silent buffers before triggering fallback
+    private static let RMS_SILENCE_THRESHOLD: Float = 0.001  // -60dB threshold for silence detection
+    private static let PCM_24BIT_MAX_VALUE: Float = 8388607.0  // 2^23 - 1 for 24-bit integer normalization
+    
     private var audioUnit: AudioUnit?
     private var device: AudioDevice?
     private var extAudioFile: ExtAudioFileRef?
@@ -261,14 +269,24 @@ public final class AudioUnitRenderer {
         
         let actualDeviceFormat = try sampleRateManager.setDevicePhysicalFormat(device.id, format: clientFormat)
         
-        // CRITICAL: Check if device rejected our format
-        if actualDeviceFormat.mSampleRate != clientFormat.mSampleRate {
-            print("❌ DEVICE LIMITATION DETECTED!")
-            print("   Device does not support \(clientFormat.mSampleRate)Hz")
-            print("   Device is using \(actualDeviceFormat.mSampleRate)Hz instead")
-            print("   🚨 Audio will be SILENT - format mismatch between file and device!")
-            // TODO: Implement automatic fallback to device's supported rate
+        // CRITICAL: Verify actual hardware format after setting
+        // Query the actual hardware format to ensure it matches what we requested
+        let verifiedFormat = try verifyActualHardwareFormat(deviceId: device.id)
+        
+        if verifiedFormat.mSampleRate != clientFormat.mSampleRate {
+            print("❌ DEVICE FORMAT MISMATCH DETECTED!")
+            print("   Requested: \(clientFormat.mSampleRate)Hz")
+            print("   Actual hardware: \(verifiedFormat.mSampleRate)Hz")
+            print("   Device rejected the requested format")
+            
+            // Throw error to trigger immediate fallback (don't wait for silent buffer detection)
+            throw BitPerfectError.deviceFormatRejected(
+                requested: clientFormat.mSampleRate,
+                actual: verifiedFormat.mSampleRate
+            )
         }
+        
+        print("✅ Hardware format verified: \(verifiedFormat.mSampleRate)Hz matches requested format")
         
         // CRITICAL: If device changed bit depth, we must update our client format to match
         if actualDeviceFormat.mBitsPerChannel != clientFormat.mBitsPerChannel {
@@ -434,30 +452,23 @@ public final class AudioUnitRenderer {
         
         let bufferList = UnsafeMutableAudioBufferListPointer(ioData)
         
-        // Log first few callbacks for debugging
-        //if renderCallbackCount < 5 {
-            print(">>>>>>>>>>")
-            print("🎵 Render callback #\(renderCallbackCount + 1):")
-            print("   Requested frames: \(inNumberFrames)")
-            print("   Sample rate: \(fileFormat.mSampleRate)Hz")
-            print("   Current position: \(currentFrame)/\(totalFrames)")
-            print("   Buffer count: \(bufferList.count)")
+        // Log render callbacks for debugging
+        print(">>>>>>>>>>")
+        print("🎵 Render callback #\(renderCallbackCount + 1):")
+        print("   Requested frames: \(inNumberFrames)")
+        print("   Sample rate: \(fileFormat.mSampleRate)Hz")
+        print("   Current position: \(currentFrame)/\(totalFrames)")
+        print("   Buffer count: \(bufferList.count)")
 
-            for i in 0..<bufferList.count {
-                print("      > Buffer[\(i)] size: \(bufferList[i].mDataByteSize) bytes")
-            }
-        //}
+        for i in 0..<bufferList.count {
+            print("      > Buffer[\(i)] size: \(bufferList[i].mDataByteSize) bytes")
+        }
         
         renderCallbackCount += 1  // Always increment
         
         // Read audio data directly from file in native format (bit-perfect)
         var frameCount = inNumberFrames
         let status = ExtAudioFileRead(file, &frameCount, ioData)
-        
-        // DIAGNOSTIC: Log ExtAudioFileRead result for first few callbacks
-        //if renderCallbackCount <= 5 {
-        //    print("   📊 ExtAudioFileRead: status=\(status), requested=\(inNumberFrames), returned=\(frameCount)")
-        //}
         
         if status != noErr {
             print("⚠️ ExtAudioFileRead error: \(status) at frame \(currentFrame)")
@@ -475,56 +486,130 @@ public final class AudioUnitRenderer {
             print("⚠️ ExtAudioFileRead returned 0 frames at position \(currentFrame)/\(totalFrames)")
         }
         
-        // DIAGNOSTIC: Warn if fewer frames returned than requested
-        if frameCount < inNumberFrames && renderCallbackCount <= 5 {
+        // Warn if fewer frames returned than requested
+        if frameCount < inNumberFrames {
             print("   ⚠️ Partial read: got \(frameCount) frames, expected \(inNumberFrames)")
         }
         
-        // Check if buffer contains actual audio data
+        // ============================================================================
+        // TEMPORARILY DISABLED: RMS-based silence detection
+        // ============================================================================
+        //
+        // REASON FOR DISABLING:
+        // This RMS-based silence detection correctly identifies valid audio data from
+        // the file, but it CANNOT detect when the output device (especially S/PDIF/Toslink)
+        // is rejecting the sample rate and outputting silence to the speakers.
+        //
+        // THE CORE ISSUE:
+        // - S/PDIF devices report transmitter capabilities (e.g., 96kHz support)
+        // - But the actual sink device (soundbar/DAC) may only support lower rates (e.g., 48kHz)
+        // - Core Audio has NO bidirectional capability exchange for S/PDIF
+        // - The audio file data is processed correctly, so RMS detects "real audio"
+        // - But the soundbar rejects 96kHz and outputs silence - which we cannot detect here
+        //
+        // PROPER SOLUTION (to be implemented):
+        // 1. Attempt to set device sample rate
+        // 2. Query back the ACTUAL running sample rate after a brief delay
+        // 3. If mismatch detected (requested != actual), trigger immediate fallback
+        // 4. Cache device capabilities for future playback (persistent learning)
+        // 5. Use device UID to uniquely identify S/PDIF vs built-in vs USB devices
+        //
+        // REFERENCE:
+        // See: https://share.google/aimode/FzIOcExF4Tat14gNK
+        // Core Audio S/PDIF limitation: Cannot query sink capabilities, only transmitter
+        //
+        // This detection will be re-enabled once we implement proper S/PDIF capability
+        // detection that queries the actual running sample rate after setting it.
+        // ============================================================================
+        /*
+        // Check if buffer contains actual audio data using RMS energy threshold
+        // This detects real audio vs silent garbage/noise from unsupported formats
         var hasNonZeroData = false
         for i in 0..<bufferList.count {
             if let data = bufferList[i].mData {
-                let bytes = data.assumingMemoryBound(to: UInt8.self)
-                let byteCount = Int(bufferList[i].mDataByteSize)
-                // Check first 100 bytes for non-zero data
-                for j in 0..<min(byteCount, 100) {
-                    if bytes[j] != 0 {
-                        hasNonZeroData = true
-                        break
+                let sampleCount: Int
+                var sumOfSquares: Float = 0.0
+                
+                // Check format flags to determine if data is Float32 or Integer
+                let isFloat = (fileFormat.mFormatFlags & kAudioFormatFlagIsFloat) != 0
+                
+                if isFloat {
+                    // Data is Float32
+                    let samples = data.assumingMemoryBound(to: Float32.self)
+                    sampleCount = Int(bufferList[i].mDataByteSize) / MemoryLayout<Float32>.size
+                    
+                    for j in 0..<sampleCount {
+                        let sample = samples[j]
+                        sumOfSquares += sample * sample
+                    }
+                } else {
+                    // Data is Integer (Int32, Int16, etc.) - normalize to Float32 range
+                    let bytesPerSample = Int(fileFormat.mBitsPerChannel / 8)
+                    sampleCount = Int(bufferList[i].mDataByteSize) / bytesPerSample
+                    
+                    if fileFormat.mBitsPerChannel == 32 {
+                        // 32-bit integer
+                        let samples = data.assumingMemoryBound(to: Int32.self)
+                        for j in 0..<sampleCount {
+                            let normalized = Float(samples[j]) / Float(Int32.max)
+                            sumOfSquares += normalized * normalized
+                        }
+                    } else if fileFormat.mBitsPerChannel == 24 {
+                        // 24-bit integer (stored in 32-bit container)
+                        let samples = data.assumingMemoryBound(to: Int32.self)
+                        for j in 0..<sampleCount {
+                            let normalized = Float(samples[j]) / Self.PCM_24BIT_MAX_VALUE
+                            sumOfSquares += normalized * normalized
+                        }
+                    } else if fileFormat.mBitsPerChannel == 16 {
+                        // 16-bit integer
+                        let samples = data.assumingMemoryBound(to: Int16.self)
+                        for j in 0..<sampleCount {
+                            let normalized = Float(samples[j]) / Float(Int16.max)
+                            sumOfSquares += normalized * normalized
+                        }
                     }
                 }
-                if hasNonZeroData { break }
+                
+                let rms = sqrt(sumOfSquares / Float(sampleCount))
+                
+                // Threshold: -60dB - anything above is considered real audio
+                // This catches actual audio while rejecting DC offset, noise, or silent garbage
+                if rms > Self.RMS_SILENCE_THRESHOLD {
+                    hasNonZeroData = true
+                    break
+                }
             }
         }
         
         // Track consecutive silent buffers to detect playback failures
+        // IMPORTANT: Skip first buffers to allow normal audio pipeline initialization
         if hasNonZeroData {
             consecutiveSilentBuffers = 0
         } else {
-            consecutiveSilentBuffers += 1
+            // Only start counting after initial buffering period
+            if renderCallbackCount > Self.INITIAL_BUFFER_GRACE_PERIOD {
+                consecutiveSilentBuffers += 1
+                
+                print("   Buffer has audio data? = NO ❌ (silence). Count: \(consecutiveSilentBuffers) (callback #\(renderCallbackCount)) (playbackFailureDetected? =\(playbackFailureDetected))")
+            } else {
+                // During initial buffering period - don't count as failure
+                print("   Buffer has audio data? = NO ❌ (silence - initial buffering). renderCallbackCount=\(renderCallbackCount) (callback #\(renderCallbackCount)) (playbackFailureDetected? =\(playbackFailureDetected))")
+            }
             
-            // Log silence for first few callbacks
-            //if renderCallbackCount <= 5 {
-                print("   Buffer has audio data? = NO ❌ (silence)")
-            //}
-            
-            // DIAGNOSTIC: Log counter value every 10 buffers AND at key milestones
-            //if consecutiveSilentBuffers % 10 == 0 || consecutiveSilentBuffers >= 95 {
-                print("🔍 Silent buffers count: \(consecutiveSilentBuffers) (callback #\(renderCallbackCount)) (playbackFailureDetected? =\(playbackFailureDetected))")
-            //}
-            
-            // CRITICAL: Detect playback failure after 100 consecutive silent buffers
-            if consecutiveSilentBuffers >= 100 && !playbackFailureDetected {
+            // CRITICAL: Detect playback failure after threshold consecutive silent buffers
+            // Only check after initial buffering period
+            if consecutiveSilentBuffers >= Self.SILENT_BUFFER_FAILURE_THRESHOLD && !playbackFailureDetected && renderCallbackCount > Self.INITIAL_BUFFER_GRACE_PERIOD {
                 playbackFailureDetected = true
                 print("")
                 print("❌❌❌ PLAYBACK FAILURE DETECTED ❌❌❌")
                 print("   ExtAudioFileRead returns data but buffers are silent")
                 print("   This indicates a device format mismatch or unsupported format")
                 print("   Device may not actually support the configured sample rate")
-                print("   Triggering automatic 48kHz fallback...")
+                print("   Triggering automatic fallback...")
                 print("")
                 
-                // Trigger automatic retry with 48kHz (thread-safe callback to main thread)
+                // Trigger automatic retry (thread-safe callback to main thread)
                 let currentPos = Double(currentFrame) / fileFormat.mSampleRate
                 DispatchQueue.main.async { [weak self] in
                     guard let self = self else { return }
@@ -532,6 +617,7 @@ public final class AudioUnitRenderer {
                 }
             }
         }
+        */
         
         // Update playback position
         positionLock.lock()
@@ -586,6 +672,36 @@ public final class AudioUnitRenderer {
         } else {
             print("⚠️ Could not enable exclusive mode: \(status)")
         }
+    }
+    
+    /// Verify the actual hardware format by querying the device directly
+    /// This ensures the device actually accepted our requested format
+    private func verifyActualHardwareFormat(deviceId: AudioDeviceID) throws -> AudioStreamBasicDescription {
+        var propertyAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyStreamFormat,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        
+        var actualFormat = AudioStreamBasicDescription()
+        var propertySize = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+        
+        let status = AudioObjectGetPropertyData(
+            deviceId,
+            &propertyAddress,
+            0,
+            nil,
+            &propertySize,
+            &actualFormat
+        )
+        
+        print("🔍 AudioObjectGetPropertyData status: \(status)")
+        
+        guard status == noErr else {
+            throw BitPerfectError.operationFailed("Failed to query actual hardware format: \(status)")
+        }
+        
+        return actualFormat
     }
     
     /// Store device limitation in cache for persistent learning
