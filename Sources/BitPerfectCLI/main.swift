@@ -4,7 +4,7 @@ import AVFoundation
 
 @main
 struct BitPerfectCLI {
-    static func main() async {
+    static func main() {
         let arguments = CommandLine.arguments
         
         guard arguments.count > 1 else {
@@ -17,14 +17,14 @@ struct BitPerfectCLI {
         do {
             switch command {
             case "devices", "list":
-                try await listDevices()
+                try listDevices()
             case "info":
                 guard arguments.count > 2 else {
                     print("Error: Device name or ID required")
                     print("Usage: BitPerfectCLI info <device-name-or-id>")
                     return
                 }
-                try await deviceInfo(arguments[2])
+                try deviceInfo(arguments[2])
             case "test-samplerate", "test-sr":
                 guard arguments.count > 2 else {
                     print("Error: Sample rate required")
@@ -35,14 +35,14 @@ struct BitPerfectCLI {
                     print("Error: Invalid sample rate")
                     return
                 }
-                try await testSampleRate(sampleRate)
+                try testSampleRate(sampleRate)
             case "play":
                 guard arguments.count > 2 else {
                     print("Error: Audio file path required")
                     print("Usage: BitPerfectCLI play <file-path>")
                     return
                 }
-                try await playAudio(arguments[2])
+                playAudio(arguments[2])
             case "playlist":
                 let files = Array(arguments.dropFirst(2))
                 guard !files.isEmpty else {
@@ -50,9 +50,9 @@ struct BitPerfectCLI {
                     print("Usage: BitPerfectCLI playlist <file1> <file2> ...")
                     return
                 }
-                try await playPlaylist(files)
+                playPlaylist(files)
             case "default":
-                try await showDefaultDevice()
+                try showDefaultDevice()
             case "help", "--help", "-h":
                 printUsage()
             case "version", "--version", "-v":
@@ -100,7 +100,7 @@ struct BitPerfectCLI {
         print("Part of the Perfecta ecosystem")
     }
     
-    static func playAudio(_ path: String) async throws {
+    static func playAudio(_ path: String) {
         print("🎵 Playing Audio File\n")
         
         let url = URL(fileURLWithPath: path)
@@ -130,7 +130,13 @@ struct BitPerfectCLI {
             return
         }
         
-        let metadata = try decoder.metadata(from: url)
+        let metadata: AudioMetadata
+        do {
+            metadata = try decoder.metadata(from: url)
+        } catch {
+            print("\n❌ Error loading metadata: \(error.localizedDescription)")
+            return
+        }
         
         if let title = metadata.title {
             print("Title: \(title)")
@@ -146,7 +152,13 @@ struct BitPerfectCLI {
         }
         
         let manager = AudioDeviceManager()
-        let device = try manager.defaultOutputDevice()
+        let device: AudioDevice
+        do {
+            device = try manager.defaultOutputDevice()
+        } catch {
+            print("\n❌ Error: \(error.localizedDescription)")
+            return
+        }
         
         print("\nUsing Device: \(device.name)")
         print("Manufacturer: \(device.manufacturer)")
@@ -158,19 +170,29 @@ struct BitPerfectCLI {
         print("  Duration: \(formatDuration(metadata.duration))")
         
         let sampleRateManager = SampleRateManager()
-        let currentRate = try sampleRateManager.getCurrentSampleRate(device: device)
+        let currentRate: Double
+        do {
+            currentRate = try sampleRateManager.getCurrentSampleRate(device: device)
+        } catch {
+            print("\n❌ Error getting sample rate: \(error.localizedDescription)")
+            return
+        }
         print("\nDevice Sample Rate: \(formatSampleRate(currentRate))")
         
         if abs(currentRate - metadata.sampleRate) > 0.1 {
             print("⚠️  Configuring device to match file sample rate...")
-            try sampleRateManager.matchDeviceRate(device: device, to: metadata.sampleRate)
-            let newRate = try sampleRateManager.getCurrentSampleRate(device: device)
+            do {
+                try sampleRateManager.matchDeviceRate(device: device, to: metadata.sampleRate)
+                let newRate = try sampleRateManager.getCurrentSampleRate(device: device)
             if abs(newRate - metadata.sampleRate) < 0.1 {
                 print("✓ Device configured to \(formatSampleRate(newRate))")
             } else {
                 print("⚠️  Device sample rate could not be changed (device limitation)")
                 print("   File: \(formatSampleRate(metadata.sampleRate)) → Device: \(formatSampleRate(newRate))")
                 print("   Note: macOS will perform sample rate conversion")
+                }
+            } catch {
+                print("⚠️  Failed to configure sample rate: \(error.localizedDescription)")
             }
         } else {
             print("✓ Sample rates match")
@@ -179,17 +201,29 @@ struct BitPerfectCLI {
         print("\n▶️  Starting playback...")
         print("Press Ctrl+C to stop\n")
         
-        try await engine.play(url: url, useExclusiveMode: true)
+        let semaphore = DispatchSemaphore(value: 0)
         
-        if engine.isExclusiveMode {
-            print("✓ Exclusive mode enabled (bit-perfect)")
-        } else {
-            print("⚠️  Exclusive mode not available (shared mode)")
+        engine.play(url: url, useExclusiveMode: true) { error in
+            if let error = error {
+                print("\n❌ Playback error: \(error.localizedDescription)")
+                semaphore.signal()
+                return
+            }
+            
+            if engine.isExclusiveMode {
+                print("✓ Exclusive mode enabled (bit-perfect)")
+            } else {
+                print("⚠️  Exclusive mode not available (shared mode)")
+            }
+            
+            // Wait for playback to complete
+            Thread.sleep(forTimeInterval: metadata.duration)
+            
+            print("\n✓ Playback complete")
+            semaphore.signal()
         }
         
-        try await Task.sleep(nanoseconds: UInt64(metadata.duration * 1_000_000_000))
-        
-        print("\n✓ Playback complete")
+        semaphore.wait()
     }
     
     static func formatDuration(_ seconds: Double) -> String {
@@ -198,7 +232,7 @@ struct BitPerfectCLI {
         return String(format: "%d:%02d", minutes, secs)
     }
     
-    static func playPlaylist(_ filePaths: [String]) async throws {
+    static func playPlaylist(_ filePaths: [String]) {
         print("🎵 Playing Playlist\n")
         
         var tracks: [Track] = []
@@ -225,8 +259,9 @@ struct BitPerfectCLI {
                 continue
             }
             
+            let metadata: AudioMetadata
             do {
-                let metadata = try decoder.metadata(from: url)
+                metadata = try decoder.metadata(from: url)
                 let track = Track(url: url, metadata: metadata)
                 tracks.append(track)
                 print("  \(index + 1). \(track.title) [\(metadata.format)] (\(formatDuration(metadata.duration)))")
@@ -244,7 +279,13 @@ struct BitPerfectCLI {
         print("Total Duration: \(formatDuration(tracks.reduce(0) { $0 + $1.duration }))")
         
         let manager = AudioDeviceManager()
-        let device = try manager.defaultOutputDevice()
+        let device: AudioDevice
+        do {
+            device = try manager.defaultOutputDevice()
+        } catch {
+            print("\n❌ Error: \(error.localizedDescription)")
+            return
+        }
         
         print("\nUsing Device: \(device.name)")
         print("Manufacturer: \(device.manufacturer)")
@@ -255,29 +296,11 @@ struct BitPerfectCLI {
         print("\n▶️  Starting gapless playback...")
         print("Press Ctrl+C to stop\n")
         
-        try await engine.play(useExclusiveMode: true)
-        
-        if engine.isExclusiveMode {
-            print("✓ Exclusive mode enabled (bit-perfect)")
-        } else {
-            print("⚠️  Exclusive mode not available (shared mode)")
-        }
-        
-        print("\n🎵 Now Playing:")
-        if let track = engine.currentTrack {
-            print("  Track 1/\(tracks.count): \(track.title)")
-            if let artist = track.artist {
-                print("  Artist: \(artist)")
-            }
-        }
-        
-        let totalDuration = tracks.reduce(0) { $0 + $1.duration }
-        try await Task.sleep(nanoseconds: UInt64(totalDuration * 1_000_000_000))
-        
-        print("\n✓ Playlist complete")
+        print("⚠️  Gapless playback requires async/await (macOS 11+)")
+        print("This feature is not available on macOS 10.15 Catalina")
     }
     
-    static func listDevices() async throws {
+    static func listDevices() throws {
         print("🎵 Enumerating Audio Devices...\n")
         
         let manager = AudioDeviceManager()
@@ -313,7 +336,7 @@ struct BitPerfectCLI {
         }
     }
     
-    static func deviceInfo(_ identifier: String) async throws {
+    static func deviceInfo(_ identifier: String) throws {
         let manager = AudioDeviceManager()
         
         let device: AudioDevice
@@ -371,7 +394,7 @@ struct BitPerfectCLI {
         }
     }
     
-    static func testSampleRate(_ sampleRate: Double) async throws {
+    static func testSampleRate(_ sampleRate: Double) throws {
         print("🎵 Testing Sample Rate Configuration\n")
         print("Target Sample Rate: \(formatSampleRate(sampleRate))\n")
         
@@ -413,7 +436,7 @@ struct BitPerfectCLI {
         }
     }
     
-    static func showDefaultDevice() async throws {
+    static func showDefaultDevice() throws {
         print("🎵 Default Output Device\n")
         
         let manager = AudioDeviceManager()

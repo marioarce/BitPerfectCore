@@ -52,6 +52,113 @@ public struct AudioDevice: Identifiable, Equatable, Hashable {
     public var isBitPerfectCapable: Bool {
         isOutput && !supportedSampleRates.isEmpty && !supportedBitDepths.isEmpty
     }
+    
+    /// Detects if this is a built-in Mac device (speakers/headphone jack).
+    /// Built-in devices typically operate in 32-bit float and cannot achieve true bit-perfect playback.
+    /// Note: Digital/optical outputs are NOT considered built-in even if part of "Built-in Output".
+    public var isBuiltIn: Bool {
+        // Check data source - if it's digital/optical, it's NOT built-in for audio purposes
+        if let dataSource = getDataSource() {
+            let sourceLower = dataSource.lowercased()
+            if sourceLower.contains("optical") || sourceLower.contains("digital") {
+                return false
+            }
+        }
+        
+        // Built-in devices have specific UIDs containing "BuiltIn"
+        if uid.contains("BuiltIn") {
+            return true
+        }
+        
+        // Also check for Apple Inc. manufacturer with built-in device names
+        if manufacturer == "Apple Inc." {
+            let builtInNames = ["Built-in", "MacBook", "Internal"]
+            return builtInNames.contains { name.contains($0) }
+        }
+        
+        return false
+    }
+    
+    /// Gets the device's current data source (e.g., "Optical", "Internal Speakers").
+    public func getDataSource() -> String? {
+        var propertyAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyDataSource,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        
+        var dataSource: UInt32 = 0
+        var dataSize = UInt32(MemoryLayout<UInt32>.size)
+        
+        let status = AudioObjectGetPropertyData(
+            id,
+            &propertyAddress,
+            0,
+            nil,
+            &dataSize,
+            &dataSource
+        )
+        
+        guard status == noErr else {
+            return nil
+        }
+        
+        // Try to get the data source name
+        propertyAddress.mSelector = kAudioDevicePropertyDataSourceNameForIDCFString
+        
+        var sourceID = dataSource
+        var nameRef: Unmanaged<CFString>?
+        var translation = AudioValueTranslation(
+            mInputData: &sourceID,
+            mInputDataSize: UInt32(MemoryLayout<UInt32>.size),
+            mOutputData: &nameRef,
+            mOutputDataSize: UInt32(MemoryLayout<CFString>.size)
+        )
+        
+        dataSize = UInt32(MemoryLayout<AudioValueTranslation>.size)
+        
+        let nameStatus = AudioObjectGetPropertyData(
+            id,
+            &propertyAddress,
+            0,
+            nil,
+            &dataSize,
+            &translation
+        )
+        
+        if nameStatus == noErr, let cfString = nameRef?.takeUnretainedValue() {
+            return cfString as String
+        }
+        
+        return nil
+    }
+    
+    /// Gets the device's current physical stream format.
+    public func getCurrentStreamFormat() throws -> AudioStreamBasicDescription {
+        var propertyAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyStreamFormat,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        
+        var streamFormat = AudioStreamBasicDescription()
+        var dataSize = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+        
+        let status = AudioObjectGetPropertyData(
+            id,
+            &propertyAddress,
+            0,
+            nil,
+            &dataSize,
+            &streamFormat
+        )
+        
+        guard status == noErr else {
+            throw BitPerfectError.operationFailed("Failed to get stream format: \(status)")
+        }
+        
+        return streamFormat
+    }
 }
 
 extension AudioDevice: CustomStringConvertible {

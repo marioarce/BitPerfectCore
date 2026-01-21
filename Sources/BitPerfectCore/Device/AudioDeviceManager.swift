@@ -233,30 +233,61 @@ public final class AudioDeviceManager {
     }
     
     private func getSupportedSampleRates(_ deviceID: AudioDeviceID) throws -> [Double] {
-        let commonRates: [Double] = [44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000]
-        return commonRates.filter { rate in
-            canDeviceUseSampleRate(deviceID, sampleRate: rate)
-        }
-    }
-    
-    private func canDeviceUseSampleRate(_ deviceID: AudioDeviceID, sampleRate: Double) -> Bool {
+        // Try to get available sample rates from device
         var propertyAddress = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyNominalSampleRate,
+            mSelector: kAudioDevicePropertyAvailableNominalSampleRates,
             mScope: kAudioObjectPropertyScopeGlobal,
             mElement: kAudioObjectPropertyElementMain
         )
         
-        var testRate = sampleRate
-        let status = AudioObjectSetPropertyData(
+        var dataSize: UInt32 = 0
+        var status = AudioObjectGetPropertyDataSize(
             deviceID,
             &propertyAddress,
             0,
             nil,
-            UInt32(MemoryLayout<Double>.size),
-            &testRate
+            &dataSize
         )
         
-        return status == noErr
+        // If device doesn't support querying available rates, return common rates
+        guard status == noErr, dataSize > 0 else {
+            return [44100, 48000, 88200, 96000]
+        }
+        
+        let rangeCount = Int(dataSize) / MemoryLayout<AudioValueRange>.size
+        var ranges = [AudioValueRange](repeating: AudioValueRange(mMinimum: 0, mMaximum: 0), count: rangeCount)
+        
+        status = AudioObjectGetPropertyData(
+            deviceID,
+            &propertyAddress,
+            0,
+            nil,
+            &dataSize,
+            &ranges
+        )
+        
+        guard status == noErr else {
+            return [44100, 48000, 88200, 96000]
+        }
+        
+        // Extract discrete sample rates from ranges
+        var sampleRates = Set<Double>()
+        for range in ranges {
+            // If min == max, it's a discrete rate
+            if range.mMinimum == range.mMaximum {
+                sampleRates.insert(range.mMinimum)
+            } else {
+                // For ranges, add common rates within the range
+                let commonRates: [Double] = [44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000]
+                for rate in commonRates {
+                    if rate >= range.mMinimum && rate <= range.mMaximum {
+                        sampleRates.insert(rate)
+                    }
+                }
+            }
+        }
+        
+        return sampleRates.sorted()
     }
     
     private func getSupportedBitDepths(_ deviceID: AudioDeviceID) throws -> [Int] {
