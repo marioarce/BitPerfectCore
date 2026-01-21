@@ -142,6 +142,45 @@ public final class BitPerfectEngine {
         // Create AudioUnitRenderer for TRUE bit-perfect playback
         let renderer = AudioUnitRenderer()
         
+        // Setup playback failure callback for automatic 48kHz fallback
+        renderer.onPlaybackFailure = { [weak self] reason, currentPosition in
+            guard let self = self else { return }
+            print("🔄 Automatic retry triggered: \(reason)")
+            print("   Current position: \(currentPosition)s")
+            
+            // Stop current playback
+            renderer.stop()
+            
+            // Reinitialize with 48kHz fallback
+            do {
+                print("🔄 Retrying with 48kHz fallback...")
+                try renderer.initialize(
+                    device: device,
+                    fileURL: url,
+                    metadata: self.currentMetadata,
+                    useExclusiveMode: useExclusiveMode,
+                    targetSampleRate: 48000.0  // Force 48kHz
+                )
+                
+                // Resume from same position
+                try renderer.seek(to: currentPosition)
+                try renderer.start()
+                
+                // Cache the limitation for future playback (persistent learning)
+                renderer.cacheDeviceLimitation(maxSampleRate: 48000.0)
+                
+                // Update playback sample rate
+                self.playbackSampleRateValue = 48000.0
+                
+                print("✅ Automatic retry successful - playing at 48kHz")
+                print("   Future playback on this device will use 48kHz directly")
+                
+            } catch {
+                print("❌ Automatic retry failed: \(error)")
+                self.stop()
+            }
+        }
+        
         do {
             // Initialize with file URL, metadata, and optional target sample rate for downsampling
             try renderer.initialize(

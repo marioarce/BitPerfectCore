@@ -191,9 +191,39 @@ public final class SampleRateManager {
         Thread.sleep(forTimeInterval: 0.2)
     }
     
+    /// Reads back the actual physical format the device is using
+    /// This helps detect when a device silently rejects a format
+    public func getDevicePhysicalFormat(_ deviceID: AudioDeviceID) -> AudioStreamBasicDescription? {
+        var propertyAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyStreamFormat,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        
+        var actualFormat = AudioStreamBasicDescription()
+        var propertySize = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+        
+        let status = AudioObjectGetPropertyData(
+            deviceID,
+            &propertyAddress,
+            0,
+            nil,
+            &propertySize,
+            &actualFormat
+        )
+        
+        guard status == noErr else {
+            print("⚠️ Failed to get device physical format: \(status)")
+            return nil
+        }
+        
+        return actualFormat
+    }
+    
     /// Sets the complete physical format of the device (sample rate + bit depth + channels)
     /// This is the proper way to configure a device for bit-perfect playback
-    public func setDevicePhysicalFormat(_ deviceID: AudioDeviceID, format: AudioStreamBasicDescription) throws {
+    /// Returns the actual format the device accepted (may differ from requested)
+    public func setDevicePhysicalFormat(_ deviceID: AudioDeviceID, format: AudioStreamBasicDescription) throws -> AudioStreamBasicDescription {
         var propertyAddress = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyStreamFormat,
             mScope: kAudioDevicePropertyScopeOutput,
@@ -216,10 +246,29 @@ public final class SampleRateManager {
             throw BitPerfectError.operationFailed("Failed to set device physical format: \(status)")
         }
         
-        print("✅ Device physical format set:")
-        print("   \(deviceFormat.mSampleRate)Hz, \(deviceFormat.mBitsPerChannel)-bit, \(deviceFormat.mChannelsPerFrame)ch")
-        
         Thread.sleep(forTimeInterval: 0.2)
+        
+        // CRITICAL: Read back the actual format to verify device accepted it
+        if let actualFormat = getDevicePhysicalFormat(deviceID) {
+            print("✅ Device physical format set:")
+            print("   Requested: \(format.mSampleRate)Hz, \(format.mBitsPerChannel)-bit, \(format.mChannelsPerFrame)ch")
+            print("   Actual:    \(actualFormat.mSampleRate)Hz, \(actualFormat.mBitsPerChannel)-bit, \(actualFormat.mChannelsPerFrame)ch")
+            
+            // Warn if device changed the format
+            if actualFormat.mSampleRate != format.mSampleRate {
+                print("⚠️ WARNING: Device changed sample rate from \(format.mSampleRate)Hz to \(actualFormat.mSampleRate)Hz")
+                print("   This device may not support the requested sample rate!")
+            }
+            if actualFormat.mBitsPerChannel != format.mBitsPerChannel {
+                print("⚠️ WARNING: Device changed bit depth from \(format.mBitsPerChannel)-bit to \(actualFormat.mBitsPerChannel)-bit")
+            }
+            
+            return actualFormat
+        } else {
+            print("✅ Device physical format set:")
+            print("   \(format.mSampleRate)Hz, \(format.mBitsPerChannel)-bit, \(format.mChannelsPerFrame)ch")
+            return format
+        }
     }
 }
 

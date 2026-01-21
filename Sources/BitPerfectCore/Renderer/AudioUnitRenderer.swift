@@ -16,6 +16,9 @@ import AVFoundation
 /// This is the TRUE bit-perfect approach for audiophile playback.
 public final class AudioUnitRenderer {
     
+    // Device capability cache for persistent learning
+    private static var deviceLimitations: [String: Double] = [:]
+    
     private var audioUnit: AudioUnit?
     private var device: AudioDevice?
     private var extAudioFile: ExtAudioFileRef?
@@ -27,6 +30,14 @@ public final class AudioUnitRenderer {
     private let positionLock = NSLock()
     private var isFirstRenderCallback = true
     private var renderCallbackCount = 0
+    private var consecutiveSilentBuffers = 0
+    private var playbackFailureDetected = false
+    private var fileURL: URL?
+    private var metadata: AudioMetadata?
+    private var useExclusiveMode: Bool = true
+    
+    // Callback for playback failure detection (thread-safe)
+    public var onPlaybackFailure: ((String, Double) -> Void)?
     
     public var isExclusiveMode: Bool {
         exclusiveMode
@@ -71,8 +82,13 @@ public final class AudioUnitRenderer {
     ///   - targetSampleRate: Optional target sample rate for downsampling. If nil, uses file's native rate.
     public func initialize(device: AudioDevice, fileURL: URL, metadata: AudioMetadata? = nil, useExclusiveMode: Bool = true, targetSampleRate: Double? = nil) throws {
         self.device = device
+        self.fileURL = fileURL
+        self.metadata = metadata
+        self.useExclusiveMode = useExclusiveMode
         self.isFirstRenderCallback = true  // Reset for new file
         self.renderCallbackCount = 0  // Reset callback counter
+        self.consecutiveSilentBuffers = 0  // Reset silence counter
+        self.playbackFailureDetected = false  // Reset failure flag
         
         // Log comprehensive device information for debugging
         print("🎧 ═══════════════════════════════════════════════════════")
@@ -182,13 +198,23 @@ public final class AudioUnitRenderer {
             print("   Decompressed: \(clientFormat.mSampleRate)Hz, \(clientFormat.mBitsPerChannel)-bit, \(clientFormat.mChannelsPerFrame)ch")
         }
         
+        // Check device capability cache for known limitations (persistent learning)
+        var effectiveTargetRate = targetSampleRate
+        if let maxRate = Self.deviceLimitations[device.uid] {
+            print("📋 Device has known limitation: \(maxRate)Hz (learned from previous playback)")
+            // Use the minimum of requested rate and device's known max rate
+            let requestedRate = targetSampleRate ?? clientFormat.mSampleRate
+            if requestedRate > maxRate {
+                effectiveTargetRate = maxRate
+                print("   Applying cached limitation: \(requestedRate)Hz → \(maxRate)Hz")
+            }
+        }
+        
         // Apply sample rate downsampling if targetSampleRate is provided
-        if let targetRate = targetSampleRate, targetRate != clientFormat.mSampleRate {
+        if let targetRate = effectiveTargetRate, targetRate != clientFormat.mSampleRate {
             print("🔄 Downsampling from \(clientFormat.mSampleRate)Hz to \(targetRate)Hz")
             clientFormat.mSampleRate = targetRate
         }
-        
-        self.fileFormat = clientFormat
         
         // Set client format for ExtAudioFile (with downsampling if applicable)
         status = ExtAudioFileSetProperty(
@@ -233,7 +259,44 @@ public final class AudioUnitRenderer {
         print("🔧 Configuring device physical format:")
         print("   Target: \(clientFormat.mSampleRate)Hz, \(clientFormat.mBitsPerChannel)-bit, \(clientFormat.mChannelsPerFrame)ch")
         
-        try sampleRateManager.setDevicePhysicalFormat(device.id, format: clientFormat)
+        let actualDeviceFormat = try sampleRateManager.setDevicePhysicalFormat(device.id, format: clientFormat)
+        
+        // CRITICAL: Check if device rejected our format
+        if actualDeviceFormat.mSampleRate != clientFormat.mSampleRate {
+            print("❌ DEVICE LIMITATION DETECTED!")
+            print("   Device does not support \(clientFormat.mSampleRate)Hz")
+            print("   Device is using \(actualDeviceFormat.mSampleRate)Hz instead")
+            print("   🚨 Audio will be SILENT - format mismatch between file and device!")
+            // TODO: Implement automatic fallback to device's supported rate
+        }
+        
+        // CRITICAL: If device changed bit depth, we must update our client format to match
+        if actualDeviceFormat.mBitsPerChannel != clientFormat.mBitsPerChannel {
+            print("🔧 Adjusting client format to match device bit depth")
+            print("   Updating from \(clientFormat.mBitsPerChannel)-bit to \(actualDeviceFormat.mBitsPerChannel)-bit")
+            
+            // Update client format to match device
+            clientFormat.mBitsPerChannel = actualDeviceFormat.mBitsPerChannel
+            let bytesPerSample = (clientFormat.mBitsPerChannel + 7) / 8
+            clientFormat.mBytesPerFrame = bytesPerSample * clientFormat.mChannelsPerFrame
+            clientFormat.mBytesPerPacket = clientFormat.mBytesPerFrame
+            
+            // Re-set ExtAudioFile client format with corrected bit depth
+            status = ExtAudioFileSetProperty(
+                file,
+                kExtAudioFileProperty_ClientDataFormat,
+                UInt32(MemoryLayout<AudioStreamBasicDescription>.size),
+                &clientFormat
+            )
+            guard status == noErr else {
+                throw BitPerfectError.operationFailed("Failed to update client format with device bit depth: \(status)")
+            }
+            
+            print("✅ ExtAudioFile client format updated to match device")
+        }
+        
+        // Update fileFormat to match the actual format we're using
+        self.fileFormat = clientFormat
         
         // Enable exclusive mode for bit-perfect playback
         if useExclusiveMode {
@@ -372,21 +435,29 @@ public final class AudioUnitRenderer {
         let bufferList = UnsafeMutableAudioBufferListPointer(ioData)
         
         // Log first few callbacks for debugging
-        if renderCallbackCount < 5 {
-            renderCallbackCount += 1
-            print("🎵 Render callback #\(renderCallbackCount):")
+        //if renderCallbackCount < 5 {
+            print(">>>>>>>>>>")
+            print("🎵 Render callback #\(renderCallbackCount + 1):")
             print("   Requested frames: \(inNumberFrames)")
-            print("   Buffer count: \(bufferList.count)")
             print("   Sample rate: \(fileFormat.mSampleRate)Hz")
             print("   Current position: \(currentFrame)/\(totalFrames)")
+            print("   Buffer count: \(bufferList.count)")
+
             for i in 0..<bufferList.count {
-                print("   Buffer[\(i)] size: \(bufferList[i].mDataByteSize) bytes")
+                print("      > Buffer[\(i)] size: \(bufferList[i].mDataByteSize) bytes")
             }
-        }
+        //}
+        
+        renderCallbackCount += 1  // Always increment
         
         // Read audio data directly from file in native format (bit-perfect)
         var frameCount = inNumberFrames
         let status = ExtAudioFileRead(file, &frameCount, ioData)
+        
+        // DIAGNOSTIC: Log ExtAudioFileRead result for first few callbacks
+        //if renderCallbackCount <= 5 {
+        //    print("   📊 ExtAudioFileRead: status=\(status), requested=\(inNumberFrames), returned=\(frameCount)")
+        //}
         
         if status != noErr {
             print("⚠️ ExtAudioFileRead error: \(status) at frame \(currentFrame)")
@@ -404,31 +475,62 @@ public final class AudioUnitRenderer {
             print("⚠️ ExtAudioFileRead returned 0 frames at position \(currentFrame)/\(totalFrames)")
         }
         
-        // Check if buffer contains actual audio data (first few callbacks only)
-        if renderCallbackCount <= 5 {
-            var hasNonZeroData = false
-            for i in 0..<bufferList.count {
-                if let data = bufferList[i].mData {
-                    let bytes = data.assumingMemoryBound(to: UInt8.self)
-                    let byteCount = Int(bufferList[i].mDataByteSize)
-                    // Check first 100 bytes for non-zero data
-                    for j in 0..<min(byteCount, 100) {
-                        if bytes[j] != 0 {
-                            hasNonZeroData = true
-                            break
-                        }
+        // DIAGNOSTIC: Warn if fewer frames returned than requested
+        if frameCount < inNumberFrames && renderCallbackCount <= 5 {
+            print("   ⚠️ Partial read: got \(frameCount) frames, expected \(inNumberFrames)")
+        }
+        
+        // Check if buffer contains actual audio data
+        var hasNonZeroData = false
+        for i in 0..<bufferList.count {
+            if let data = bufferList[i].mData {
+                let bytes = data.assumingMemoryBound(to: UInt8.self)
+                let byteCount = Int(bufferList[i].mDataByteSize)
+                // Check first 100 bytes for non-zero data
+                for j in 0..<min(byteCount, 100) {
+                    if bytes[j] != 0 {
+                        hasNonZeroData = true
+                        break
                     }
                 }
+                if hasNonZeroData { break }
             }
+        }
+        
+        // Track consecutive silent buffers to detect playback failures
+        if hasNonZeroData {
+            consecutiveSilentBuffers = 0
+        } else {
+            consecutiveSilentBuffers += 1
             
-            // print("   Frames read: \(frameCount)") // disabled
+            // Log silence for first few callbacks
+            //if renderCallbackCount <= 5 {
+                print("   Buffer has audio data? = NO ❌ (silence)")
+            //}
             
-            // Only log when buffer has NO data (silence) to reduce log clutter
-            if !hasNonZeroData {
-                print("   Buffer has audio data: NO ❌ (silence)")
+            // DIAGNOSTIC: Log counter value every 10 buffers AND at key milestones
+            //if consecutiveSilentBuffers % 10 == 0 || consecutiveSilentBuffers >= 95 {
+                print("🔍 Silent buffers count: \(consecutiveSilentBuffers) (callback #\(renderCallbackCount)) (playbackFailureDetected? =\(playbackFailureDetected))")
+            //}
+            
+            // CRITICAL: Detect playback failure after 100 consecutive silent buffers
+            if consecutiveSilentBuffers >= 100 && !playbackFailureDetected {
+                playbackFailureDetected = true
+                print("")
+                print("❌❌❌ PLAYBACK FAILURE DETECTED ❌❌❌")
+                print("   ExtAudioFileRead returns data but buffers are silent")
+                print("   This indicates a device format mismatch or unsupported format")
+                print("   Device may not actually support the configured sample rate")
+                print("   Triggering automatic 48kHz fallback...")
+                print("")
+                
+                // Trigger automatic retry with 48kHz (thread-safe callback to main thread)
+                let currentPos = Double(currentFrame) / fileFormat.mSampleRate
+                DispatchQueue.main.async { [weak self] in
+                    guard let self = self else { return }
+                    self.onPlaybackFailure?("Device rejected format", currentPos)
+                }
             }
-            // Uncomment below to see all buffer states (creates lots of log entries):
-            // print("   Buffer has audio data: \(hasNonZeroData ? "YES ✅" : "NO ❌ (silence)")")
         }
         
         // Update playback position
@@ -484,6 +586,14 @@ public final class AudioUnitRenderer {
         } else {
             print("⚠️ Could not enable exclusive mode: \(status)")
         }
+    }
+    
+    /// Store device limitation in cache for persistent learning
+    public func cacheDeviceLimitation(maxSampleRate: Double) {
+        guard let device = device else { return }
+        Self.deviceLimitations[device.uid] = maxSampleRate
+        print("💾 Cached device limitation: \(device.name) max \(maxSampleRate)Hz")
+        print("   Future playback on this device will use \(maxSampleRate)Hz directly")
     }
     
     private func disableExclusiveMode() {
