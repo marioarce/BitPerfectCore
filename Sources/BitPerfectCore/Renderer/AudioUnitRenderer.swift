@@ -212,13 +212,24 @@ public final class AudioUnitRenderer {
         let fileRate = clientFormat.mSampleRate
         let finalTargetRate: Double
         
+        // Always use helper to determine best rate based on priority logic
+        // This ensures compatibility mode is respected even when explicit target rate is provided
+        let recommendedRate = helper.getTargetSampleRate(fileRate: fileRate, device: device)
+        
         if let requestedRate = targetSampleRate {
-            // Explicit target rate provided (e.g., from fallback logic)
-            finalTargetRate = requestedRate
-            print("🎯 Using explicitly requested target rate: \(requestedRate)Hz")
+            // Explicit target rate provided, but check if compatibility mode should override it
+            let effectiveMax = helper.getEffectiveMaxSampleRate(for: device)
+            if let maxRate = effectiveMax, requestedRate > maxRate {
+                // Compatibility mode or other limitation takes precedence
+                finalTargetRate = min(requestedRate, maxRate)
+                print("🎯 Explicit target rate \(requestedRate)Hz limited to \(finalTargetRate)Hz by device capability")
+            } else {
+                finalTargetRate = requestedRate
+                print("🎯 Using explicitly requested target rate: \(requestedRate)Hz")
+            }
         } else {
-            // Use helper to determine best rate based on priority logic
-            finalTargetRate = helper.getTargetSampleRate(fileRate: fileRate, device: device)
+            // Use helper recommendation
+            finalTargetRate = recommendedRate
         }
         
         // Apply sample rate conversion if needed
