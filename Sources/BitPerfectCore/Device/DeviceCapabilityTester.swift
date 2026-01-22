@@ -141,12 +141,18 @@ public class DeviceCapabilityTester {
             // Wait for playback to complete
             DispatchQueue.global().asyncAfter(deadline: .now() + testToneDuration + 0.5) { [weak self] in
                 self?.stopPlayback()
-                completion(true)
+                // Call completion on main thread for UI updates
+                DispatchQueue.main.async {
+                    completion(true)
+                }
             }
         } catch {
             print("⚠️ Failed to play test tone: \(error)")
             stopPlayback()
-            completion(false)
+            // Call completion on main thread for UI updates
+            DispatchQueue.main.async {
+                completion(false)
+            }
         }
     }
     
