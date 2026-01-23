@@ -22,6 +22,11 @@ public class DeviceCapabilityTester {
     private var currentFrame: Int = 0
     private var totalFrames: Int = 0
     
+    // MARK: - Backup/Restore State
+    
+    private var originalSampleRate: Double?
+    private var testDevice: AudioDevice?
+    
     // MARK: - Singleton
     
     public static let shared = DeviceCapabilityTester()
@@ -43,10 +48,14 @@ public class DeviceCapabilityTester {
         userPrompt: @escaping (Double, @escaping (Bool) -> Void) -> Void,
         completion: @escaping (Double?) -> Void
     ) {
+        // Backup current device sample rate before testing
+        backupDeviceSettings(device: device)
+        
         // Get device's reported supported rates (sorted high to low)
         let supportedRates = device.supportedSampleRates.sorted(by: >)
         
         print("🧪 Starting capability test for: \(device.name)")
+        print("   Original sample rate: \(originalSampleRate ?? 0)Hz")
         print("   Testing rates: \(supportedRates.map { "\($0)Hz" }.joined(separator: ", "))")
         
         // Test from highest to lowest
@@ -69,6 +78,7 @@ public class DeviceCapabilityTester {
         guard index < rates.count else {
             // All rates failed - shouldn't happen
             print("⚠️ All sample rates failed test")
+            restoreDeviceSettings()
             completion(nil)
             return
         }
@@ -98,6 +108,7 @@ public class DeviceCapabilityTester {
                 if userHearsAudio {
                     // Success! This is the max rate
                     print("✅ Verified max sample rate: \(rate)Hz")
+                    self.restoreDeviceSettings()
                     completion(rate)
                 } else {
                     // Try next lower rate
@@ -199,6 +210,12 @@ public class DeviceCapabilityTester {
         guard status == noErr else {
             throw BitPerfectError.operationFailed("Failed to set device: \(status)")
         }
+        
+        // CRITICAL: Set the device's actual sample rate before configuring AudioUnit
+        // This changes the device format that will be visible in MIDI Setup
+        let sampleRateManager = SampleRateManager()
+        try sampleRateManager.setDeviceSampleRate(device.id, sampleRate: sampleRate)
+        print("🔧 Device sample rate set to \(sampleRate)Hz (visible in MIDI Setup)")
         
         // Configure format (32-bit float stereo)
         var format = AudioStreamBasicDescription(
@@ -359,5 +376,50 @@ public class DeviceCapabilityTester {
         vDSP_vsmul(samples, 1, &amp, &samples, 1, vDSP_Length(frameCount))
         
         return samples
+    }
+    
+    // MARK: - Backup/Restore Methods
+    
+    /// Backup the current device settings before testing
+    private func backupDeviceSettings(device: AudioDevice) {
+        let sampleRateManager = SampleRateManager()
+        do {
+            originalSampleRate = try sampleRateManager.getCurrentSampleRate(device: device)
+            testDevice = device
+            print("📋 Backed up device settings:")
+            print("   Original sample rate: \(originalSampleRate ?? 0)Hz")
+        } catch {
+            print("⚠️ Failed to backup device settings: \(error)")
+            originalSampleRate = nil
+            testDevice = nil
+        }
+    }
+    
+    /// Restore the original device settings after testing
+    private func restoreDeviceSettings() {
+        guard let device = testDevice,
+              let originalRate = originalSampleRate else {
+            print("⚠️ No device settings to restore")
+            return
+        }
+        
+        let sampleRateManager = SampleRateManager()
+        do {
+            try sampleRateManager.setDeviceSampleRate(device.id, sampleRate: originalRate)
+            print("🔄 Restored device sample rate to \(originalRate)Hz")
+            
+            // Clear backup state
+            originalSampleRate = nil
+            testDevice = nil
+        } catch {
+            print("⚠️ Failed to restore device settings: \(error)")
+        }
+    }
+    
+    /// Public method to manually restore settings (for cancellation)
+    public func cancelTest() {
+        print("🛑 Test cancelled - restoring device settings")
+        stopPlayback()
+        restoreDeviceSettings()
     }
 }
