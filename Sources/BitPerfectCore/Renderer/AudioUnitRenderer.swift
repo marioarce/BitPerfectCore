@@ -58,6 +58,7 @@ public final class AudioUnitRenderer {
     }
     
     public var duration: TimeInterval {
+        guard totalFrames > 0 else { return 0 }
         return Double(totalFrames) / fileFormat.mSampleRate
     }
     
@@ -267,8 +268,9 @@ public final class AudioUnitRenderer {
         }
         
         // If downsampling, adjust frame count to match client sample rate
-        if let targetRate = targetSampleRate, targetRate != fileASBD.mSampleRate {
-            let ratio = targetRate / fileASBD.mSampleRate
+        // This handles both explicit targetSampleRate and DeviceCapabilityHelper limitations
+        if clientFormat.mSampleRate != fileASBD.mSampleRate {
+            let ratio = clientFormat.mSampleRate / fileASBD.mSampleRate
             frameLength = Int64(Double(frameLength) * ratio)
             print("📊 Adjusted frame count for downsampling: \(frameLength) frames")
         }
