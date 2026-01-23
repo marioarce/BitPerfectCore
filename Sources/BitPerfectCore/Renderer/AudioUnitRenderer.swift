@@ -452,17 +452,17 @@ public final class AudioUnitRenderer {
         
         let bufferList = UnsafeMutableAudioBufferListPointer(ioData)
         
-        // Log render callbacks for debugging
-        print(">>>>>>>>>>")
-        print("🎵 Render callback #\(renderCallbackCount + 1):")
-        print("   Requested frames: \(inNumberFrames)")
-        print("   Sample rate: \(fileFormat.mSampleRate)Hz")
-        print("   Current position: \(currentFrame)/\(totalFrames)")
-        print("   Buffer count: \(bufferList.count)")
+        // // Log render callbacks for debugging
+        // print(">>>>>>>>>>")
+        // print("🎵 Render callback #\(renderCallbackCount + 1):")
+        // print("   Requested frames: \(inNumberFrames)")
+        // print("   Sample rate: \(fileFormat.mSampleRate)Hz")
+        // print("   Current position: \(currentFrame)/\(totalFrames)")
+        // print("   Buffer count: \(bufferList.count)")
 
-        for i in 0..<bufferList.count {
-            print("      > Buffer[\(i)] size: \(bufferList[i].mDataByteSize) bytes")
-        }
+        // for i in 0..<bufferList.count {
+        //     print("      > Buffer[\(i)] size: \(bufferList[i].mDataByteSize) bytes")
+        // }
         
         renderCallbackCount += 1  // Always increment
         
