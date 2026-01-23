@@ -16,8 +16,8 @@ import AVFoundation
 /// This is the TRUE bit-perfect approach for audiophile playback.
 public final class AudioUnitRenderer {
     
-    // Device capability cache for persistent learning
-    private static var deviceLimitations: [String: Double] = [:]
+    // Device capability cache for persistent learning (legacy - will be migrated to DeviceProfileManager)
+    internal static var deviceLimitations: [String: Double] = [:]
     
     // MARK: - Constants for Silence Detection (CURRENTLY DISABLED)
     // These constants are preserved for future re-enablement of silence detection
@@ -206,22 +206,39 @@ public final class AudioUnitRenderer {
             print("   Decompressed: \(clientFormat.mSampleRate)Hz, \(clientFormat.mBitsPerChannel)-bit, \(clientFormat.mChannelsPerFrame)ch")
         }
         
-        // Check device capability cache for known limitations (persistent learning)
-        var effectiveTargetRate = targetSampleRate
-        if let maxRate = Self.deviceLimitations[device.uid] {
-            print("📋 Device has known limitation: \(maxRate)Hz (learned from previous playback)")
-            // Use the minimum of requested rate and device's known max rate
-            let requestedRate = targetSampleRate ?? clientFormat.mSampleRate
-            if requestedRate > maxRate {
-                effectiveTargetRate = maxRate
-                print("   Applying cached limitation: \(requestedRate)Hz → \(maxRate)Hz")
+        // Use DeviceCapabilityHelper to determine target sample rate with priority logic
+        // Priority: Compatible Mode > Verified Profile > Legacy Cache > Device Reported
+        let helper = DeviceCapabilityHelper.shared
+        let fileRate = clientFormat.mSampleRate
+        let finalTargetRate: Double
+        
+        // Always use helper to determine best rate based on priority logic
+        // This ensures compatibility mode is respected even when explicit target rate is provided
+        let recommendedRate = helper.getTargetSampleRate(fileRate: fileRate, device: device)
+        
+        if let requestedRate = targetSampleRate {
+            // Explicit target rate provided, but check if compatibility mode should override it
+            let effectiveMax = helper.getEffectiveMaxSampleRate(for: device)
+            if let maxRate = effectiveMax, requestedRate > maxRate {
+                // Compatibility mode or other limitation takes precedence
+                finalTargetRate = min(requestedRate, maxRate)
+                print("🎯 Explicit target rate \(requestedRate)Hz limited to \(finalTargetRate)Hz by device capability")
+            } else {
+                finalTargetRate = requestedRate
+                print("🎯 Using explicitly requested target rate: \(requestedRate)Hz")
             }
+        } else {
+            // Use helper recommendation
+            finalTargetRate = recommendedRate
         }
         
-        // Apply sample rate downsampling if targetSampleRate is provided
-        if let targetRate = effectiveTargetRate, targetRate != clientFormat.mSampleRate {
-            print("🔄 Downsampling from \(clientFormat.mSampleRate)Hz to \(targetRate)Hz")
-            clientFormat.mSampleRate = targetRate
+        // Apply sample rate conversion if needed
+        if finalTargetRate != fileRate {
+            print("🔄 Sample rate conversion: \(fileRate)Hz → \(finalTargetRate)Hz")
+            if let limitation = helper.getLimitationDescription(for: device) {
+                print("   Reason: \(limitation)")
+            }
+            clientFormat.mSampleRate = finalTargetRate
         }
         
         // Set client format for ExtAudioFile (with downsampling if applicable)
@@ -452,7 +469,7 @@ public final class AudioUnitRenderer {
         
         let bufferList = UnsafeMutableAudioBufferListPointer(ioData)
         
-        // // Log render callbacks for debugging
+        // Log render callbacks for debugging
         // print(">>>>>>>>>>")
         // print("🎵 Render callback #\(renderCallbackCount + 1):")
         // print("   Requested frames: \(inNumberFrames)")
