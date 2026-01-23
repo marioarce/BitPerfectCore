@@ -201,3 +201,110 @@ public struct AudioDeviceCapabilities {
         self.bufferSizeRange = bufferSizeRange
     }
 }
+
+// MARK: - Device Profile Extensions
+
+extension AudioDevice {
+    /// Get the device's model UID (kAudioDevicePropertyModelUID)
+    /// More useful for USB DACs - returns actual model identifier
+    /// For S/PDIF, often returns generic "AppleDigitalOut"
+    public var modelUID: String? {
+        var propertyAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyModelUID,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        
+        var cfString: CFString?
+        var propertySize = UInt32(MemoryLayout<CFString>.size)
+        
+        let status = AudioObjectGetPropertyData(
+            id,
+            &propertyAddress,
+            0,
+            nil,
+            &propertySize,
+            &cfString
+        )
+        
+        guard status == noErr, let string = cfString else {
+            return nil
+        }
+        
+        return string as String
+    }
+    
+    /// Get the device's transport type
+    public var transportType: UInt32? {
+        var propertyAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyTransportType,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        
+        var transport: UInt32 = 0
+        var propertySize = UInt32(MemoryLayout<UInt32>.size)
+        
+        let status = AudioObjectGetPropertyData(
+            id,
+            &propertyAddress,
+            0,
+            nil,
+            &propertySize,
+            &transport
+        )
+        
+        guard status == noErr else {
+            return nil
+        }
+        
+        return transport
+    }
+    
+    /// Detect the output type of this device
+    public var outputType: DeviceProfile.OutputType {
+        // 1. Check data source string (most reliable for built-in devices)
+        if let dataSource = getDataSource()?.lowercased() {
+            if dataSource.contains("optical") || dataSource.contains("digital") {
+                return .spdifOptical
+            }
+            if dataSource.contains("headphone") {
+                return .builtInHeadphones
+            }
+            if dataSource.contains("speaker") || dataSource.contains("internal") {
+                return .builtInSpeakers
+            }
+        }
+        
+        // 2. Check transport type
+        if let transport = transportType {
+            if transport == kAudioDeviceTransportTypeUSB {
+                return .usbDAC
+            }
+            if transport == kAudioDeviceTransportTypeDisplayPort ||
+               transport == kAudioDeviceTransportTypeHDMI {
+                return .hdmi
+            }
+            if transport == kAudioDeviceTransportTypeAirPlay {
+                return .airPlay
+            }
+        }
+        
+        // 3. Check name patterns
+        let nameLower = name.lowercased()
+        if nameLower.contains("airplay") {
+            return .airPlay
+        }
+        if nameLower.contains("hdmi") {
+            return .hdmi
+        }
+        
+        return .unknown
+    }
+    
+    /// Whether this device is S/PDIF (Optical or Coaxial)
+    public var isSPDIF: Bool {
+        let type = outputType
+        return type == .spdifOptical || type == .spdifCoaxial
+    }
+}
