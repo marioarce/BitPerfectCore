@@ -28,8 +28,10 @@ public final class FLACDecoder: FormatDecoder {
         var genre: String?
         var year: Int?
         var trackNumber: Int?
+        var artwork: Data?
         
         if let asset = AVURLAsset(url: url) as AVURLAsset? {
+            // Extract text metadata
             for item in asset.commonMetadata {
                 guard let key = item.commonKey?.rawValue,
                       let value = item.stringValue else { continue }
@@ -51,6 +53,20 @@ public final class FLACDecoder: FormatDecoder {
                     break
                 }
             }
+            
+            // Extract artwork from metadata
+            let artworkItems = AVMetadataItem.metadataItems(from: asset.commonMetadata, withKey: AVMetadataKey.commonKeyArtwork, keySpace: .common)
+            if let artworkItem = artworkItems.first,
+               let imageData = artworkItem.dataValue {
+                artwork = imageData
+            } else {
+                // Try alternative artwork keys
+                let alternativeArtworkItems = AVMetadataItem.metadataItems(from: asset.commonMetadata, withKey: AVMetadataKey("artwork"), keySpace: .common)
+                if let artworkItem = alternativeArtworkItems.first,
+                   let imageData = artworkItem.dataValue {
+                    artwork = imageData
+                }
+            }
         }
         
         return AudioMetadata(
@@ -60,6 +76,7 @@ public final class FLACDecoder: FormatDecoder {
             genre: genre,
             year: year,
             trackNumber: trackNumber,
+            artwork: artwork,
             duration: duration,
             sampleRate: format.sampleRate,
             bitDepth: bitDepth > 0 ? bitDepth : 16,
