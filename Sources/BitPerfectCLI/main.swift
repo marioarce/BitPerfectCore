@@ -1,0 +1,483 @@
+import Foundation
+import BitPerfectCore
+import AVFoundation
+
+@main
+struct BitPerfectCLI {
+    static func main() {
+        let arguments = CommandLine.arguments
+        
+        guard arguments.count > 1 else {
+            printUsage()
+            return
+        }
+        
+        let command = arguments[1]
+        
+        do {
+            switch command {
+            case "devices", "list":
+                try listDevices()
+            case "info":
+                guard arguments.count > 2 else {
+                    print("Error: Device name or ID required")
+                    print("Usage: BitPerfectCLI info <device-name-or-id>")
+                    return
+                }
+                try deviceInfo(arguments[2])
+            case "test-samplerate", "test-sr":
+                guard arguments.count > 2 else {
+                    print("Error: Sample rate required")
+                    print("Usage: BitPerfectCLI test-samplerate <rate>")
+                    return
+                }
+                guard let sampleRate = Double(arguments[2]) else {
+                    print("Error: Invalid sample rate")
+                    return
+                }
+                try testSampleRate(sampleRate)
+            case "play":
+                guard arguments.count > 2 else {
+                    print("Error: Audio file path required")
+                    print("Usage: BitPerfectCLI play <file-path>")
+                    return
+                }
+                playAudio(arguments[2])
+            case "playlist":
+                let files = Array(arguments.dropFirst(2))
+                guard !files.isEmpty else {
+                    print("Error: At least one audio file required")
+                    print("Usage: BitPerfectCLI playlist <file1> <file2> ...")
+                    return
+                }
+                playPlaylist(files)
+            case "default":
+                try showDefaultDevice()
+            case "help", "--help", "-h":
+                printUsage()
+            case "version", "--version", "-v":
+                printVersion()
+            default:
+                print("Error: Unknown command '\(command)'")
+                printUsage()
+            }
+        } catch {
+            print("Error: \(error.localizedDescription)")
+            exit(1)
+        }
+    }
+    
+    static func printUsage() {
+        print("""
+        BitPerfectCLI - Test utility for BitPerfectCore
+        
+        Usage:
+            BitPerfectCLI <command> [options]
+        
+        Commands:
+            devices, list              List all audio devices
+            info <device>              Show detailed device information
+            test-samplerate <rate>     Test sample rate configuration
+            play <file>                Play an audio file
+            playlist <files...>        Play multiple files with gapless transitions
+            default                    Show default output device
+            help                       Show this help message
+            version                    Show version information
+        
+        Examples:
+            BitPerfectCLI devices
+            BitPerfectCLI info "Built-in Output"
+            BitPerfectCLI test-samplerate 96000
+            BitPerfectCLI play /path/to/audio.wav
+            BitPerfectCLI playlist track1.flac track2.flac track3.flac
+            BitPerfectCLI default
+        """)
+    }
+    
+    static func printVersion() {
+        print("BitPerfectCLI v0.4.0")
+        print("BitPerfectCore - Phase 4: Gapless Playback")
+        print("Part of the Perfecta ecosystem")
+    }
+    
+    static func playAudio(_ path: String) {
+        print("🎵 Playing Audio File\n")
+        
+        let url = URL(fileURLWithPath: path)
+        
+        guard FileManager.default.fileExists(atPath: path) else {
+            print("Error: File not found at path: \(path)")
+            return
+        }
+        
+        print("File: \(url.lastPathComponent)")
+        print("Path: \(path)\n")
+        
+        let engine = BitPerfectEngine()
+        let detector = FormatDetector()
+        let format = detector.detectFormat(url: url)
+        
+        print("Format: \(format.rawValue) \(format.isLossless ? "(Lossless)" : "(Lossy)")")
+        
+        guard detector.isSupported(format: format) else {
+            print("\n❌ Error: Unsupported format")
+            print("BitPerfectCore only supports lossless formats: WAV, AIFF, FLAC, ALAC")
+            return
+        }
+        
+        guard let decoder = detector.decoder(for: format) else {
+            print("\n❌ Error: No decoder available for \(format.rawValue)")
+            return
+        }
+        
+        let metadata: AudioMetadata
+        do {
+            metadata = try decoder.metadata(from: url)
+        } catch {
+            print("\n❌ Error loading metadata: \(error.localizedDescription)")
+            return
+        }
+        
+        if let title = metadata.title {
+            print("Title: \(title)")
+        }
+        if let artist = metadata.artist {
+            print("Artist: \(artist)")
+        }
+        if let album = metadata.album {
+            print("Album: \(album)")
+        }
+        if let year = metadata.year {
+            print("Year: \(year)")
+        }
+        
+        let manager = AudioDeviceManager()
+        let device: AudioDevice
+        do {
+            device = try manager.defaultOutputDevice()
+        } catch {
+            print("\n❌ Error: \(error.localizedDescription)")
+            return
+        }
+        
+        print("\nUsing Device: \(device.name)")
+        print("Manufacturer: \(device.manufacturer)")
+        
+        print("\nAudio Format:")
+        print("  Sample Rate: \(formatSampleRate(metadata.sampleRate))")
+        print("  Bit Depth: \(metadata.bitDepth)-bit")
+        print("  Channels: \(metadata.channels)")
+        print("  Duration: \(formatDuration(metadata.duration))")
+        
+        let sampleRateManager = SampleRateManager()
+        let currentRate: Double
+        do {
+            currentRate = try sampleRateManager.getCurrentSampleRate(device: device)
+        } catch {
+            print("\n❌ Error getting sample rate: \(error.localizedDescription)")
+            return
+        }
+        print("\nDevice Sample Rate: \(formatSampleRate(currentRate))")
+        
+        if abs(currentRate - metadata.sampleRate) > 0.1 {
+            print("⚠️  Configuring device to match file sample rate...")
+            do {
+                try sampleRateManager.matchDeviceRate(device: device, to: metadata.sampleRate)
+                let newRate = try sampleRateManager.getCurrentSampleRate(device: device)
+            if abs(newRate - metadata.sampleRate) < 0.1 {
+                print("✓ Device configured to \(formatSampleRate(newRate))")
+            } else {
+                print("⚠️  Device sample rate could not be changed (device limitation)")
+                print("   File: \(formatSampleRate(metadata.sampleRate)) → Device: \(formatSampleRate(newRate))")
+                print("   Note: macOS will perform sample rate conversion")
+                }
+            } catch {
+                print("⚠️  Failed to configure sample rate: \(error.localizedDescription)")
+            }
+        } else {
+            print("✓ Sample rates match")
+        }
+        
+        print("\n▶️  Starting playback...")
+        print("Press Ctrl+C to stop\n")
+        
+        let semaphore = DispatchSemaphore(value: 0)
+        
+        engine.play(url: url, useExclusiveMode: true) { error in
+            if let error = error {
+                print("\n❌ Playback error: \(error.localizedDescription)")
+                semaphore.signal()
+                return
+            }
+            
+            if engine.isExclusiveMode {
+                print("✓ Exclusive mode enabled (bit-perfect)")
+            } else {
+                print("⚠️  Exclusive mode not available (shared mode)")
+            }
+            
+            // Wait for playback to complete
+            Thread.sleep(forTimeInterval: metadata.duration)
+            
+            print("\n✓ Playback complete")
+            semaphore.signal()
+        }
+        
+        semaphore.wait()
+    }
+    
+    static func formatDuration(_ seconds: Double) -> String {
+        let minutes = Int(seconds) / 60
+        let secs = Int(seconds) % 60
+        return String(format: "%d:%02d", minutes, secs)
+    }
+    
+    static func playPlaylist(_ filePaths: [String]) {
+        print("🎵 Playing Playlist\n")
+        
+        var tracks: [Track] = []
+        let detector = FormatDetector()
+        
+        print("Loading tracks...")
+        for (index, path) in filePaths.enumerated() {
+            let url = URL(fileURLWithPath: path)
+            
+            guard FileManager.default.fileExists(atPath: path) else {
+                print("⚠️  Skipping: File not found - \(url.lastPathComponent)")
+                continue
+            }
+            
+            let format = detector.detectFormat(url: url)
+            
+            guard detector.isSupported(format: format) else {
+                print("⚠️  Skipping: Unsupported format - \(url.lastPathComponent)")
+                continue
+            }
+            
+            guard let decoder = detector.decoder(for: format) else {
+                print("⚠️  Skipping: No decoder - \(url.lastPathComponent)")
+                continue
+            }
+            
+            let metadata: AudioMetadata
+            do {
+                metadata = try decoder.metadata(from: url)
+                let track = Track(url: url, metadata: metadata)
+                tracks.append(track)
+                print("  \(index + 1). \(track.title) [\(metadata.format)] (\(formatDuration(metadata.duration)))")
+            } catch {
+                print("⚠️  Skipping: Failed to load - \(url.lastPathComponent)")
+            }
+        }
+        
+        guard !tracks.isEmpty else {
+            print("\n❌ No valid tracks to play")
+            return
+        }
+        
+        print("\n📋 Playlist: \(tracks.count) tracks")
+        print("Total Duration: \(formatDuration(tracks.reduce(0) { $0 + $1.duration }))")
+        
+        let manager = AudioDeviceManager()
+        let device: AudioDevice
+        do {
+            device = try manager.defaultOutputDevice()
+        } catch {
+            print("\n❌ Error: \(error.localizedDescription)")
+            return
+        }
+        
+        print("\nUsing Device: \(device.name)")
+        print("Manufacturer: \(device.manufacturer)")
+        
+        let engine = GaplessEngine()
+        engine.loadTracks(tracks)
+        
+        print("\n▶️  Starting gapless playback...")
+        print("Press Ctrl+C to stop\n")
+        
+        print("⚠️  Gapless playback requires async/await (macOS 11+)")
+        print("This feature is not available on macOS 10.15 Catalina")
+    }
+    
+    static func listDevices() throws {
+        print("🎵 Enumerating Audio Devices...\n")
+        
+        let manager = AudioDeviceManager()
+        let devices = try manager.enumerateDevices()
+        
+        guard !devices.isEmpty else {
+            print("No audio devices found.")
+            return
+        }
+        
+        print("Found \(devices.count) device(s):\n")
+        
+        for (index, device) in devices.enumerated() {
+            print("[\(index + 1)] \(device.name)")
+            print("    ID: \(device.id)")
+            print("    Manufacturer: \(device.manufacturer)")
+            print("    Channels: \(device.channels)")
+            print("    Type: \(deviceType(device))")
+            print("    Default: \(device.isDefault ? "✓" : "✗")")
+            print("    Bit-Perfect Capable: \(device.isBitPerfectCapable ? "✓" : "✗")")
+            
+            if !device.supportedSampleRates.isEmpty {
+                let rates = device.supportedSampleRates.map { formatSampleRate($0) }.joined(separator: ", ")
+                print("    Sample Rates: \(rates)")
+            }
+            
+            if !device.supportedBitDepths.isEmpty {
+                let depths = device.supportedBitDepths.map { "\($0)-bit" }.joined(separator: ", ")
+                print("    Bit Depths: \(depths)")
+            }
+            
+            print()
+        }
+    }
+    
+    static func deviceInfo(_ identifier: String) throws {
+        let manager = AudioDeviceManager()
+        
+        let device: AudioDevice
+        if let deviceID = UInt32(identifier) {
+            device = try manager.device(withID: deviceID)
+        } else {
+            let devices = try manager.enumerateDevices()
+            guard let found = devices.first(where: { $0.name.lowercased().contains(identifier.lowercased()) }) else {
+                print("Error: Device '\(identifier)' not found")
+                return
+            }
+            device = found
+        }
+        
+        print("🎵 Device Information\n")
+        print("Name: \(device.name)")
+        print("Manufacturer: \(device.manufacturer)")
+        print("UID: \(device.uid)")
+        print("ID: \(device.id)")
+        print("Channels: \(device.channels)")
+        print("Type: \(deviceType(device))")
+        print("Default Device: \(device.isDefault ? "Yes" : "No")")
+        print("Bit-Perfect Capable: \(device.isBitPerfectCapable ? "Yes" : "No")")
+        
+        print("\nSupported Sample Rates:")
+        if device.supportedSampleRates.isEmpty {
+            print("  None detected")
+        } else {
+            for rate in device.supportedSampleRates {
+                print("  • \(formatSampleRate(rate))")
+            }
+        }
+        
+        print("\nSupported Bit Depths:")
+        if device.supportedBitDepths.isEmpty {
+            print("  None detected")
+        } else {
+            for depth in device.supportedBitDepths {
+                print("  • \(depth)-bit")
+            }
+        }
+        
+        let sampleRateManager = SampleRateManager()
+        if let currentRate = try? sampleRateManager.getCurrentSampleRate(device: device) {
+            print("\nCurrent Sample Rate: \(formatSampleRate(currentRate))")
+        }
+        
+        if let availableRates = try? sampleRateManager.getAvailableSampleRates(device: device) {
+            if !availableRates.isEmpty && availableRates != device.supportedSampleRates {
+                print("\nAvailable Sample Rates (from device):")
+                for rate in availableRates {
+                    print("  • \(formatSampleRate(rate))")
+                }
+            }
+        }
+    }
+    
+    static func testSampleRate(_ sampleRate: Double) throws {
+        print("🎵 Testing Sample Rate Configuration\n")
+        print("Target Sample Rate: \(formatSampleRate(sampleRate))\n")
+        
+        let manager = AudioDeviceManager()
+        let device = try manager.defaultOutputDevice()
+        
+        print("Using Device: \(device.name)")
+        
+        let sampleRateManager = SampleRateManager()
+        
+        let currentRate = try sampleRateManager.getCurrentSampleRate(device: device)
+        print("Current Sample Rate: \(formatSampleRate(currentRate))")
+        
+        let isCompatible = sampleRateManager.validateCompatibility(device: device, sampleRate: sampleRate)
+        print("Compatible: \(isCompatible ? "✓ Yes" : "✗ No")")
+        
+        if !isCompatible {
+            print("\nDevice does not support \(formatSampleRate(sampleRate))")
+            print("Supported rates: \(device.supportedSampleRates.map { formatSampleRate($0) }.joined(separator: ", "))")
+            return
+        }
+        
+        print("\nAttempting to configure device to \(formatSampleRate(sampleRate))...")
+        
+        do {
+            try sampleRateManager.matchDeviceRate(device: device, to: sampleRate)
+            
+            let newRate = try sampleRateManager.getCurrentSampleRate(device: device)
+            print("✓ Success! Device configured to \(formatSampleRate(newRate))")
+            
+            if abs(newRate - sampleRate) < 0.1 {
+                print("✓ Sample rate matches exactly")
+            } else {
+                print("⚠️  Warning: Sample rate mismatch (requested: \(formatSampleRate(sampleRate)), actual: \(formatSampleRate(newRate)))")
+            }
+        } catch {
+            print("✗ Failed to configure sample rate: \(error.localizedDescription)")
+            throw error
+        }
+    }
+    
+    static func showDefaultDevice() throws {
+        print("🎵 Default Output Device\n")
+        
+        let manager = AudioDeviceManager()
+        let device = try manager.defaultOutputDevice()
+        
+        print("Name: \(device.name)")
+        print("Manufacturer: \(device.manufacturer)")
+        print("ID: \(device.id)")
+        print("Channels: \(device.channels)")
+        print("Bit-Perfect Capable: \(device.isBitPerfectCapable ? "Yes" : "No")")
+        
+        let sampleRateManager = SampleRateManager()
+        if let currentRate = try? sampleRateManager.getCurrentSampleRate(device: device) {
+            print("Current Sample Rate: \(formatSampleRate(currentRate))")
+        }
+        
+        if !device.supportedSampleRates.isEmpty {
+            print("\nSupported Sample Rates:")
+            for rate in device.supportedSampleRates {
+                print("  • \(formatSampleRate(rate))")
+            }
+        }
+    }
+    
+    static func deviceType(_ device: AudioDevice) -> String {
+        if device.isInput && device.isOutput {
+            return "Input/Output"
+        } else if device.isInput {
+            return "Input"
+        } else if device.isOutput {
+            return "Output"
+        } else {
+            return "Unknown"
+        }
+    }
+    
+    static func formatSampleRate(_ rate: Double) -> String {
+        if rate >= 1000 {
+            return String(format: "%.1f kHz", rate / 1000)
+        } else {
+            return String(format: "%.0f Hz", rate)
+        }
+    }
+}

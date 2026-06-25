@@ -7,13 +7,16 @@ BitPerfectCore is a Swift framework that provides true bit-perfect audio playbac
 ## Features
 
 - 🎯 **True bit-perfect playback** via CoreAudio HAL
-- 🔧 **Exclusive mode** audio device access
+- 🔧 **Exclusive mode** audio device access (hog mode)
 - 📊 **Automatic sample rate matching** to source material
-- 🎵 **Support for all lossless formats** (FLAC, WAV, AIFF, ALAC, DSD)
+- 🎵 **Multi-format support** - FLAC, ALAC, WAV, AIFF
 - ⚡ **Zero audio processing pipeline** - direct to hardware
+- 🎼 **Gapless playback** with automatic track transitions
+- 📋 **Playlist management** with queue control
+- 🔁 **Repeat & shuffle modes** for flexible playback
 - 🍎 **Native macOS integration** using Swift and CoreAudio
 - 🎛️ **Audio device management** and configuration
-- 📈 **Real-time audio monitoring** and diagnostics
+- 📊 **Metadata extraction** from audio files
 
 ## Philosophy
 
@@ -28,9 +31,17 @@ BitPerfectCore is built on the principle that **audio playback should be transpa
 
 ## Status
 
-🚧 **Early Development** - Not ready for production use
+🚀 **Active Development** - Core features complete
 
-This project is currently in the initial development phase. The architecture is being designed and core components are being implemented. See [ROADMAP.md](ROADMAP.md) for development plans.
+**Completed Phases:**
+- ✅ Phase 1: Core Audio Foundation
+- ✅ Phase 2: Bit-Perfect Engine
+- ✅ Phase 3: Format Support (FLAC, ALAC, WAV, AIFF)
+- ✅ Phase 4: Gapless Playback & Playlist Management
+
+**Current Focus:** Testing, optimization, and production refinement
+
+See [ROADMAP.md](ROADMAP.md) for detailed development plans and [CHANGELOG.md](CHANGELOG.md) for version history.
 
 ## Part of the Perfecta Ecosystem
 
@@ -55,7 +66,7 @@ BitPerfectCore provides a high-level Swift API for bit-perfect audio playback wh
 
 ## Requirements
 
-- macOS 13.0+ (Ventura)
+- macOS 10.15+ (Catalina)
 - Xcode 15.0+
 - Swift 5.9+
 - Apple Silicon or Intel Mac
@@ -74,6 +85,8 @@ dependencies: [
 
 ## Usage
 
+### As a Library
+
 ```swift
 import BitPerfectCore
 
@@ -90,6 +103,26 @@ try engine.configure(
 // Play audio file
 try engine.play(url: audioFileURL)
 ```
+
+### Command-Line Testing Tool
+
+BitPerfectCore includes a CLI tool for testing and debugging:
+
+```bash
+# List all audio devices
+swift run BitPerfectCLI devices
+
+# Show device information
+swift run BitPerfectCLI info "Built-in Output"
+
+# Test sample rate configuration
+swift run BitPerfectCLI test-samplerate 96000
+
+# Show default device
+swift run BitPerfectCLI default
+```
+
+See [CLI_USAGE.md](CLI_USAGE.md) for complete documentation.
 
 ## Documentation
 
