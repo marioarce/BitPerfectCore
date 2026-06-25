@@ -1,5 +1,6 @@
 import Foundation
 import CoreAudio
+import AVFoundation
 
 /// Manages sample rate configuration for audio devices.
 public final class SampleRateManager {
@@ -271,5 +272,3 @@ public final class SampleRateManager {
         }
     }
 }
-
-import AVFoundation
