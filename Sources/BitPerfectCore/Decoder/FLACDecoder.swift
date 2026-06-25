@@ -31,7 +31,10 @@ public final class FLACDecoder: FormatDecoder {
         var artwork: Data?
         
         if let asset = AVURLAsset(url: url) as AVURLAsset? {
-            // Extract text metadata
+            // For FLAC files, we need to check both commonMetadata and all metadata
+            // Vorbis comments are often in the full metadata array, not commonMetadata
+            
+            // First try commonMetadata (for compatibility)
             for item in asset.commonMetadata {
                 guard let key = item.commonKey?.rawValue,
                       let value = item.stringValue else { continue }
@@ -54,13 +57,51 @@ public final class FLACDecoder: FormatDecoder {
                 }
             }
             
-            // Extract artwork from metadata
-            let artworkItems = AVMetadataItem.metadataItems(from: asset.commonMetadata, withKey: AVMetadataKey.commonKeyArtwork, keySpace: .common)
-            if let artworkItem = artworkItems.first,
-               let imageData = artworkItem.dataValue {
-                artwork = imageData
-            } else {
-                // Try alternative artwork keys
+            // Then try full metadata array for Vorbis comments
+            for item in asset.metadata {
+                // Handle Vorbis comments (keySpace is often .unknown for FLAC)
+                if let key = item.key as? String,
+                   let value = item.stringValue {
+                    let normalizedKey = key.lowercased()
+                    
+                    switch normalizedKey {
+                    case "title":
+                        title = value
+                    case "artist":
+                        artist = value
+                    case "album":
+                        album = value
+                    case "genre":
+                        genre = value
+                    case "date":
+                        if let yearInt = Int(value.prefix(4)) {
+                            year = yearInt
+                        }
+                    case "tracknumber":
+                        trackNumber = Int(value)
+                    default:
+                        break
+                    }
+                }
+                
+                // Extract artwork from metadata
+                if let artworkKey = item.key as? String,
+                   artworkKey.lowercased() == "metadata_block_picture",
+                   let imageData = item.dataValue {
+                    artwork = imageData
+                }
+            }
+            
+            // Also try common artwork extraction methods
+            if artwork == nil {
+                let artworkItems = AVMetadataItem.metadataItems(from: asset.commonMetadata, withKey: AVMetadataKey.commonKeyArtwork, keySpace: .common)
+                if let artworkItem = artworkItems.first,
+                   let imageData = artworkItem.dataValue {
+                    artwork = imageData
+                }
+            }
+            
+            if artwork == nil {
                 let alternativeArtworkItems = AVMetadataItem.metadataItems(from: asset.commonMetadata, withKey: AVMetadataKey("artwork"), keySpace: .common)
                 if let artworkItem = alternativeArtworkItems.first,
                    let imageData = artworkItem.dataValue {
