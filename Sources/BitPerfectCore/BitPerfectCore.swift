@@ -42,7 +42,7 @@
 /// Filter logs in Console.app by subsystem or by category (engine, renderer, device, etc.).
 
 /// Library version information.
-public enum BitPerfectCore {
+public enum BPCInfo {
     /// The current version of BitPerfectCore.
     public static let version = "0.5.0"
 }
