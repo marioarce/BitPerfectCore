@@ -331,7 +331,8 @@ public final class AudioUnitRenderer {
         // Just set up AudioUnit with the configured format
         try setupAudioUnitWithFormat(fileFormat)
         
-        Log.renderer.info("AudioUnit configured: \(fileFormat.mSampleRate)Hz, \(fileFormat.mBitsPerChannel)-bit, \(fileFormat.mChannelsPerFrame)ch")
+        let fmt = fileFormat
+        Log.renderer.info("AudioUnit configured: \(fmt.mSampleRate)Hz, \(fmt.mBitsPerChannel)-bit, \(fmt.mChannelsPerFrame)ch")
     }
     
     private func setupAudioUnitWithFormat(_ format: AudioStreamBasicDescription) throws {

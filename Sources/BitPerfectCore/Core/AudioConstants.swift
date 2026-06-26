@@ -89,6 +89,9 @@ public enum AudioConstants {
 
     // MARK: - Bit Depth
 
+    /// Fallback bit depths when device stream formats cannot be queried.
+    public static let fallbackBitDepths: [Int] = [16, 24, 32]
+
     /// Default bit depth for compressed formats when actual depth is unknown.
     public static let defaultCompressedFormatBitDepth: UInt32 = 24
 

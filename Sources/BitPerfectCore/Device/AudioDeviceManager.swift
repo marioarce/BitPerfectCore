@@ -291,7 +291,55 @@ public final class AudioDeviceManager {
     }
     
     private func getSupportedBitDepths(_ deviceID: AudioDeviceID) throws -> [Int] {
-        [16, 24, 32]
+        var propertyAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioStreamPropertyAvailablePhysicalFormats,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+
+        // Get output stream IDs first
+        var streamsAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyStreams,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+
+        var dataSize: UInt32 = 0
+        var status = AudioObjectGetPropertyDataSize(deviceID, &streamsAddress, 0, nil, &dataSize)
+        guard status == noErr, dataSize > 0 else {
+            return AudioConstants.fallbackBitDepths
+        }
+
+        let streamCount = Int(dataSize) / MemoryLayout<AudioStreamID>.size
+        var streamIDs = [AudioStreamID](repeating: 0, count: streamCount)
+        status = AudioObjectGetPropertyData(deviceID, &streamsAddress, 0, nil, &dataSize, &streamIDs)
+        guard status == noErr else {
+            return AudioConstants.fallbackBitDepths
+        }
+
+        var bitDepths = Set<Int>()
+        for streamID in streamIDs {
+            var formatSize: UInt32 = 0
+            status = AudioObjectGetPropertyDataSize(streamID, &propertyAddress, 0, nil, &formatSize)
+            guard status == noErr, formatSize > 0 else { continue }
+
+            let formatCount = Int(formatSize) / MemoryLayout<AudioStreamRangedDescription>.size
+            var formats = [AudioStreamRangedDescription](
+                repeating: AudioStreamRangedDescription(),
+                count: formatCount
+            )
+            status = AudioObjectGetPropertyData(streamID, &propertyAddress, 0, nil, &formatSize, &formats)
+            guard status == noErr else { continue }
+
+            for fmt in formats {
+                let bits = Int(fmt.mFormat.mBitsPerChannel)
+                if bits > 0 {
+                    bitDepths.insert(bits)
+                }
+            }
+        }
+
+        return bitDepths.isEmpty ? AudioConstants.fallbackBitDepths : bitDepths.sorted()
     }
     
     private func getDeviceChannels(_ deviceID: AudioDeviceID) throws -> Int {

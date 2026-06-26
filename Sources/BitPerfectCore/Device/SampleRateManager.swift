@@ -185,8 +185,9 @@ public final class SampleRateManager {
             &rate
         )
         
-        if status != noErr {
-            return
+        guard status == noErr else {
+            Log.sampleRate.error("Failed to set device sample rate to \(sampleRate)Hz: OSStatus \(status)")
+            throw BitPerfectError.operationFailed("Failed to set device sample rate: \(status)")
         }
         
         Thread.sleep(forTimeInterval: AudioConstants.deviceConfigSettleDelay)

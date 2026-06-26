@@ -55,7 +55,8 @@ public class DeviceCapabilityTester {
         let supportedRates = device.supportedSampleRates.sorted(by: >)
         
         Log.device.info("Starting capability test for: \(device.name)")
-        Log.device.debug("Original rate: \(originalSampleRate ?? 0)Hz | Testing: \(supportedRates.map { "\($0)Hz" }.joined(separator: ", "))")
+        let backedUpRate = originalSampleRate ?? 0
+        Log.device.debug("Original rate: \(backedUpRate)Hz | Testing: \(supportedRates.map { "\($0)Hz" }.joined(separator: ", "))")
         
         // Test from highest to lowest
         testNextRate(
@@ -385,7 +386,8 @@ public class DeviceCapabilityTester {
         do {
             originalSampleRate = try sampleRateManager.getCurrentSampleRate(device: device)
             testDevice = device
-            Log.device.debug("Backed up device settings: original rate \(originalSampleRate ?? 0)Hz")
+            let rate = originalSampleRate ?? 0
+            Log.device.debug("Backed up device settings: original rate \(rate)Hz")
         } catch {
             Log.device.warning("Failed to backup device settings: \(error.localizedDescription)")
             originalSampleRate = nil
