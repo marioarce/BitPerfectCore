@@ -27,9 +27,9 @@ public class DeviceProfileManager {
         // Load persistent stores
         persistentContainer.loadPersistentStores { description, error in
             if let error = error {
-                print("⚠️ Failed to load Core Data store: \(error)")
+                Log.profile.error("Failed to load Core Data store: \(error.localizedDescription)")
             } else {
-                print("✅ Core Data store loaded: \(description.url?.lastPathComponent ?? "unknown")")
+                Log.profile.info("Core Data store loaded: \(description.url?.lastPathComponent ?? "unknown")")
             }
         }
         
@@ -55,7 +55,7 @@ public class DeviceProfileManager {
             let results = try context.fetch(request)
             return results.first
         } catch {
-            print("⚠️ Failed to fetch device profile: \(error)")
+            Log.profile.warning("Failed to fetch device profile: \(error.localizedDescription)")
             return nil
         }
     }
@@ -76,9 +76,9 @@ public class DeviceProfileManager {
         
         do {
             try context.save()
-            print("✅ Created device profile for: \(device.name)")
+            Log.profile.info("Created device profile for: \(device.name)")
         } catch {
-            print("⚠️ Failed to create device profile: \(error)")
+            Log.profile.warning("Failed to create device profile: \(error.localizedDescription)")
         }
         
         return profile
@@ -88,7 +88,7 @@ public class DeviceProfileManager {
     public func saveProfile(_ profile: DeviceProfile) throws {
         profile.updatedAt = Date()
         try context.save()
-        print("✅ Saved device profile: \(profile.deviceUID)")
+        Log.profile.debug("Saved device profile: \(profile.deviceUID)")
     }
     
     /// Delete a profile
@@ -99,7 +99,7 @@ public class DeviceProfileManager {
         
         context.delete(profile)
         try context.save()
-        print("✅ Deleted device profile: \(deviceUID)")
+        Log.profile.info("Deleted device profile: \(deviceUID)")
     }
     
     // MARK: - Query Operations
@@ -112,7 +112,7 @@ public class DeviceProfileManager {
         do {
             return try context.fetch(request)
         } catch {
-            print("⚠️ Failed to fetch all profiles: \(error)")
+            Log.profile.warning("Failed to fetch all profiles: \(error.localizedDescription)")
             return []
         }
     }
@@ -126,7 +126,7 @@ public class DeviceProfileManager {
         do {
             return try context.fetch(request)
         } catch {
-            print("⚠️ Failed to fetch profiles needing verification: \(error)")
+            Log.profile.warning("Failed to fetch profiles needing verification: \(error.localizedDescription)")
             return []
         }
     }
@@ -140,7 +140,7 @@ public class DeviceProfileManager {
         do {
             return try context.fetch(request)
         } catch {
-            print("⚠️ Failed to fetch profiles for output type: \(error)")
+            Log.profile.warning("Failed to fetch profiles for output type: \(error.localizedDescription)")
             return []
         }
     }
@@ -180,21 +180,21 @@ public class DeviceProfileManager {
         
         try saveProfile(profile)
         
-        print("✅ Marked device as verified: \(device.name) - Max rate: \(maxRate)Hz")
+        Log.profile.info("Marked device as verified: \(device.name) - Max rate: \(maxRate)Hz")
     }
     
     // MARK: - Migration
     
     /// Migrate from legacy deviceLimitations cache
     public func migrateFromLegacyCache(_ cache: [String: Double]) throws {
-        print("🔄 Migrating \(cache.count) devices from legacy cache...")
+        Log.profile.info("Migrating \(cache.count) devices from legacy cache...")
         
         var migratedCount = 0
         
         for (deviceUID, maxRate) in cache {
             // Check if profile already exists
             if getProfile(deviceUID: deviceUID) != nil {
-                print("   ⏭️  Profile already exists for: \(deviceUID)")
+                Log.profile.debug("Profile already exists for: \(deviceUID)")
                 continue
             }
             
@@ -211,14 +211,14 @@ public class DeviceProfileManager {
             profile.updatedAt = Date()
             
             migratedCount += 1
-            print("   ✅ Migrated: \(deviceUID) - Max rate: \(maxRate)Hz")
+            Log.profile.debug("Migrated: \(deviceUID) - Max rate: \(maxRate)Hz")
         }
         
         if migratedCount > 0 {
             try context.save()
-            print("✅ Migration complete: \(migratedCount) devices migrated")
+            Log.profile.info("Migration complete: \(migratedCount) devices migrated")
         } else {
-            print("✅ Migration complete: No new devices to migrate")
+            Log.profile.info("Migration complete: No new devices to migrate")
         }
     }
     
@@ -251,12 +251,9 @@ public class DeviceProfileManager {
     /// Print all profiles (for debugging)
     public func printAllProfiles() {
         let profiles = allProfiles()
-        print("📋 Device Profiles (\(profiles.count)):")
+        Log.profile.info("Device Profiles (\(profiles.count)):")
         for profile in profiles {
-            print("   • \(profile.friendlyName ?? profile.deviceUID)")
-            print("     Type: \(profile.outputType.rawValue)")
-            print("     Max Rate: \(profile.effectiveMaxSampleRate?.description ?? "Not verified")")
-            print("     Last Verified: \(profile.lastVerified?.description ?? "Never")")
+            Log.profile.info("  \(profile.friendlyName ?? profile.deviceUID) | Type: \(profile.outputType.rawValue) | Max Rate: \(profile.effectiveMaxSampleRate?.description ?? "Not verified") | Last Verified: \(profile.lastVerified?.description ?? "Never")")
         }
     }
 }

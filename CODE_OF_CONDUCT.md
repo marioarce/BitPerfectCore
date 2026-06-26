@@ -97,9 +97,9 @@ Community Impact Guidelines were inspired by [Mozilla's code of conduct enforcem
 
 ## Questions
 
-If you have questions about this Code of Conduct, please open an issue or contact the project maintainer.
+If you have questions about this Code of Conduct, please open an issue or contact the project maintainer at marioalberto.arce@proton.me.
 
 ---
 
-**Last Updated:** January 16, 2026  
+**Last Updated:** June 2026  
 **Version:** 1.0

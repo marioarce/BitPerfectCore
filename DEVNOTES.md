@@ -37,6 +37,45 @@ This document contains critical design decisions, business rules, and technical 
 
 ---
 
+## TRUE Bit-Perfect Data Flow
+
+### Architecture: AudioUnit HAL + ExtAudioFileRead
+
+The `AudioUnitRenderer` achieves bit-perfect playback by eliminating all conversion stages:
+
+**Uncompressed PCM (WAV, AIFF):**
+```
+Audio File (16/24-bit PCM)
+    ↓
+ExtAudioFileRead (native format) ← Client format = File format
+    ↓
+AudioUnit Input (native format) ← Stream format = File format
+    ↓
+Hardware Output (native format) ← Device format = File format
+```
+
+**Compressed Lossless (FLAC, ALAC):**
+```
+FLAC/ALAC File (compressed)
+    ↓
+ExtAudioFileRead (decompresses to PCM) ← Original PCM specs preserved
+    ↓
+AudioUnit Input (native PCM)
+    ↓
+Hardware Output (native PCM)
+```
+
+### Critical Design Decisions
+
+1. **Abandoned AVAudioFile** — always converts to 32-bit float (`processingFormat`)
+2. **Abandoned CoreAudio HAL IOProc for single-track** — incompatible with AVAudioFile's buffer management
+3. **Use ExtAudioFileRead directly** — zero-conversion path from file to AudioUnit
+4. **Exclusive mode (hog mode)** — prevents system mixing and processing
+
+**Location:** `Sources/BitPerfectCore/Renderer/AudioUnitRenderer.swift`
+
+---
+
 ## Real-Time Audio Threading
 
 ### IOProc Callback Requirements
@@ -404,9 +443,9 @@ private var currentTrackIndex: Int        // Current position
 
 ## Contact & Maintenance
 
-**Last Updated:** January 17, 2026  
-**Maintainer:** BitPerfectCore Team  
-**Version:** 0.4.0 (Phase 4 Complete)
+**Last Updated:** June 2026  
+**Maintainer:** Mario Alberto Arce  
+**Version:** 0.5.0
 
 For questions about design decisions, consult this document first.
 For implementation details, see inline code documentation.

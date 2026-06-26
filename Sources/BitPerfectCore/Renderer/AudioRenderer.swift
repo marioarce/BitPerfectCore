@@ -52,7 +52,7 @@ public final class AudioRenderer {
     private var format: AVAudioFormat?
     
     /// Device buffer size in frames
-    private var deviceBufferFrameSize: UInt32 = 512
+    private var deviceBufferFrameSize: UInt32 = AudioConstants.defaultDeviceBufferFrameSize
     
     /// Whether exclusive mode (hog mode) is active
     private var exclusiveMode = false
@@ -138,9 +138,9 @@ public final class AudioRenderer {
         
         // Get the device's actual IOBuffer size to match what IOProc will request
         self.deviceBufferFrameSize = try getDeviceBufferSize(device: device)
-        print("🔧 Device IOBuffer size: \(deviceBufferFrameSize) frames")
+        Log.renderer.info("Device IOBuffer size: \(self.deviceBufferFrameSize) frames")
         
-        self.bufferManager = BufferManager(format: format, bufferSize: deviceBufferFrameSize, poolSize: 8)
+        self.bufferManager = BufferManager(format: format, bufferSize: deviceBufferFrameSize, poolSize: AudioConstants.defaultBufferPoolSize)
         
         if useExclusiveMode {
             try enableExclusiveMode()
@@ -170,8 +170,8 @@ public final class AudioRenderer {
         )
         
         guard status == noErr else {
-            print("⚠️ Failed to get device buffer size, using default: 512 frames")
-            return 512
+            Log.renderer.warning("Failed to get device buffer size, using default: \(AudioConstants.defaultDeviceBufferFrameSize) frames")
+            return AudioConstants.defaultDeviceBufferFrameSize
         }
         
         return bufferSize
@@ -200,10 +200,10 @@ public final class AudioRenderer {
         )
         
         if status != noErr {
-            print("⚠️ Failed to set device stream format: \(status)")
+            Log.renderer.warning("Failed to set device stream format: \(status)")
             // Don't throw - continue with device's current format
         } else {
-            print("✅ Device stream format configured: \(streamDesc.mBitsPerChannel)-bit, \(streamDesc.mFormatFlags)")
+            Log.renderer.info("Device stream format configured: \(streamDesc.mBitsPerChannel)-bit, \(streamDesc.mFormatFlags)")
         }
     }
     
@@ -315,44 +315,22 @@ public final class AudioRenderer {
     }
     
     /// IOProc callback for rendering audio.
-    private var callbackCount = 0
+    ///
+    /// # DevNote: Real-Time Thread Safety
+    /// This callback runs on CoreAudio's real-time thread. No logging, memory allocation,
+    /// or blocking operations are permitted here. Violations cause audio glitches.
     private func renderCallback(outputData: UnsafeMutablePointer<AudioBufferList>?, outputTime: UnsafePointer<AudioTimeStamp>?) -> OSStatus {
-        callbackCount += 1
-        
-        if callbackCount == 1 {
-            print("🎵 IOProc: FIRST CALLBACK RECEIVED!")
-        }
-        
-        if callbackCount <= 10 {
-            print("🎵 IOProc callback #\(callbackCount)")
-        }
-        
         guard let outputData = outputData else {
-            if callbackCount <= 10 {
-                print("❌ IOProc: outputData is nil")
-            }
             return noErr
         }
         guard let bufferManager = bufferManager else {
-            if callbackCount <= 10 {
-                print("❌ IOProc: bufferManager is nil")
-            }
             return noErr
         }
         
         let outputBufferList = UnsafeMutableAudioBufferListPointer(outputData)
         
-        if callbackCount <= 10 {
-            print("   Output buffers: \(outputBufferList.count)")
-            for i in 0..<outputBufferList.count {
-                print("   Buffer[\(i)]: mNumberChannels=\(outputBufferList[i].mNumberChannels), mDataByteSize=\(outputBufferList[i].mDataByteSize)")
-            }
-        }
-        
         guard let buffer = bufferManager.dequeueBuffer() else {
-            if callbackCount <= 10 {
-                print("⚠️ IOProc: Buffer underrun - filling with silence")
-            }
+            // Buffer underrun - fill with silence
             for i in 0..<outputBufferList.count {
                 if let data = outputBufferList[i].mData {
                     memset(data, 0, Int(outputBufferList[i].mDataByteSize))
@@ -361,29 +339,16 @@ public final class AudioRenderer {
             return noErr
         }
         
-        if callbackCount <= 10 {
-            print("✅ IOProc: Buffer dequeued successfully")
-        }
-        
         let sourceBufferList = buffer.audioBufferListPointer
         
         for i in 0..<min(outputBufferList.count, sourceBufferList.count) {
             let sourceBuffer = sourceBufferList[i]
-            
             let bytesToCopy = min(sourceBuffer.mDataByteSize, outputBufferList[i].mDataByteSize)
-            
-            if callbackCount <= 10 {
-                print("   Copying \(bytesToCopy) bytes to buffer[\(i)]")
-            }
             
             if let sourceData = sourceBuffer.mData, let destData = outputBufferList[i].mData {
                 destData.copyMemory(from: sourceData, byteCount: Int(bytesToCopy))
                 // CRITICAL: Set the byte size in the AudioBufferList so CoreAudio knows how much data to play
                 outputBufferList[i].mDataByteSize = UInt32(bytesToCopy)
-                
-                if callbackCount <= 10 {
-                    print("   ✅ Buffer[\(i)] mDataByteSize set to \(bytesToCopy)")
-                }
             }
         }
         
@@ -433,7 +398,6 @@ public final class AudioRenderer {
     }
     
     /// Enqueues an audio buffer for rendering.
-    private var enqueueCount = 0
     public func enqueueBuffer(_ pcmBuffer: AVAudioPCMBuffer) throws {
         guard let bufferManager = bufferManager else {
             throw BitPerfectError.operationFailed("BufferManager not initialized")
@@ -445,11 +409,6 @@ public final class AudioRenderer {
         
         try buffer.copy(from: pcmBuffer)
         bufferManager.enqueueBuffer(buffer)
-        
-        enqueueCount += 1
-        if enqueueCount <= 5 {
-            print("📥 Buffer enqueued #\(enqueueCount): \(pcmBuffer.frameLength) frames")
-        }
     }
     
     /// Clears all queued buffers.

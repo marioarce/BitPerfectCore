@@ -15,12 +15,8 @@ We take security seriously. If you discover a security vulnerability in BitPerfe
 
 ### How to Report
 
-**During Private Development (Current):**
-- Contact the maintainer directly via GitHub
-- Do not open public issues for security vulnerabilities
-
-**After Public Release:**
-- Email: [To be provided when project goes public]
+- Email: marioalberto.arce@proton.me
+- Alternatively, use GitHub's private vulnerability reporting feature
 - Include detailed description of the vulnerability
 - Provide steps to reproduce if possible
 - Allow reasonable time for response and fix
@@ -79,5 +75,5 @@ Thank you for helping keep BitPerfectCore secure!
 
 ---
 
-**Last Updated:** January 16, 2026  
-**Status:** Private Development
+**Last Updated:** June 2026  
+**Status:** Active Development (v0.5.0)

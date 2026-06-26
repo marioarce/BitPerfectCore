@@ -32,26 +32,26 @@ public class DeviceCapabilityHelper {
     ) -> Double? {
         // Priority 1: Compatible Mode (if enabled and device is S/PDIF)
         if settings.digitalOutCompatibleMode && device.isSPDIF {
-            print("🔧 Using Compatible Mode: \(settings.digitalOutMaxSampleRate)Hz for \(device.name)")
+            Log.device.info("Using Compatible Mode: \(settings.digitalOutMaxSampleRate)Hz for \(device.name)")
             return settings.digitalOutMaxSampleRate
         }
         
         // Priority 2: Verified max rate from Device Capability Test
         if let profile = DeviceProfileManager.shared.getProfile(for: device),
            let verifiedMax = profile.effectiveMaxSampleRate {
-            print("✅ Using verified max rate: \(verifiedMax)Hz for \(device.name)")
+            Log.device.info("Using verified max rate: \(verifiedMax)Hz for \(device.name)")
             return verifiedMax
         }
         
         // Priority 3: Cached limitation from previous playback failures (legacy)
         let cache = legacyCache ?? AudioUnitRenderer.deviceLimitations
         if let cachedMax = cache[device.uid] {
-            print("📦 Using legacy cached max rate: \(cachedMax)Hz for \(device.name)")
+            Log.device.debug("Using legacy cached max rate: \(cachedMax)Hz for \(device.name)")
             return cachedMax
         }
         
         // Priority 4: No limitation known - use device's reported max
-        print("ℹ️ No limitation known for \(device.name) - using device reported max")
+        Log.device.debug("No limitation known for \(device.name) - using device reported max")
         return nil
     }
     
@@ -93,26 +93,26 @@ public class DeviceCapabilityHelper {
             // Find the highest supported rate that doesn't exceed the max
             let validRates = device.supportedSampleRates.filter { $0 <= maxRate }
             if let targetRate = validRates.max() {
-                print("⬇️ Downsampling: \(fileRate)Hz → \(targetRate)Hz (max: \(maxRate)Hz)")
+                Log.device.info("Downsampling: \(fileRate)Hz → \(targetRate)Hz (max: \(maxRate)Hz)")
                 return targetRate
             }
         }
         
         // Check if device supports the file's native rate
         if device.supports(sampleRate: fileRate) {
-            print("✅ Using native sample rate: \(fileRate)Hz")
+            Log.device.debug("Using native sample rate: \(fileRate)Hz")
             return fileRate
         }
         
         // Find closest supported rate
         let closestRate = device.supportedSampleRates.min { abs($0 - fileRate) < abs($1 - fileRate) }
         if let targetRate = closestRate {
-            print("🔄 Converting: \(fileRate)Hz → \(targetRate)Hz (closest supported)")
+            Log.device.info("Converting: \(fileRate)Hz → \(targetRate)Hz (closest supported)")
             return targetRate
         }
         
         // Fallback to file rate (should not happen)
-        print("⚠️ No suitable rate found, using file rate: \(fileRate)Hz")
+        Log.device.warning("No suitable rate found, using file rate: \(fileRate)Hz")
         return fileRate
     }
     

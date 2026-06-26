@@ -313,6 +313,6 @@ Create a robust, professional-grade audio engine that provides true bit-perfect 
 - Features may be added, removed, or reprioritized as needed
 - Focus is on quality over speed - no rushed releases
 
-**Last Updated:** January 16, 2026  
-**Status:** Private development (MVP phase)  
-**Target Public Release:** Q4 2026
+**Last Updated:** June 2026  
+**Status:** Active Development (v0.5.0)  
+**Target v1.0 Release:** Q4 2026

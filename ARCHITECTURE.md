@@ -588,6 +588,6 @@ engine.statePublisher
 
 ---
 
-**Last Updated:** January 16, 2026  
-**Version:** 0.1.0 (Early Development)  
+**Last Updated:** June 2026  
+**Version:** 0.5.0  
 **Author:** Mario Alberto Arce

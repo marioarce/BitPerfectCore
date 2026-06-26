@@ -1,0 +1,111 @@
+import Foundation
+
+/// Centralized constants for BitPerfectCore.
+///
+/// All magic numbers, hard-coded values, and domain-specific constants are defined here
+/// to improve readability, maintainability, and consistency across the codebase.
+public enum AudioConstants {
+
+    // MARK: - Sample Rates
+
+    /// Standard CD-quality sample rate (44.1 kHz).
+    public static let sampleRate44100: Double = 44100.0
+
+    /// Standard digital audio sample rate (48 kHz).
+    public static let sampleRate48000: Double = 48000.0
+
+    /// Double-rate DSD/high-res sample rate (88.2 kHz).
+    public static let sampleRate88200: Double = 88200.0
+
+    /// High-resolution sample rate (96 kHz).
+    public static let sampleRate96000: Double = 96000.0
+
+    /// Quad-rate sample rate (176.4 kHz).
+    public static let sampleRate176400: Double = 176400.0
+
+    /// High-resolution sample rate (192 kHz).
+    public static let sampleRate192000: Double = 192000.0
+
+    /// DSD256 sample rate (352.8 kHz).
+    public static let sampleRate352800: Double = 352800.0
+
+    /// DSD512 sample rate (384 kHz).
+    public static let sampleRate384000: Double = 384000.0
+
+    /// Common audio sample rates used for device capability detection.
+    public static let commonSampleRates: [Double] = [
+        sampleRate44100,
+        sampleRate48000,
+        sampleRate88200,
+        sampleRate96000,
+        sampleRate176400,
+        sampleRate192000,
+        sampleRate352800,
+        sampleRate384000
+    ]
+
+    /// Fallback sample rates when device does not report supported rates.
+    public static let fallbackSampleRates: [Double] = [
+        sampleRate44100,
+        sampleRate48000,
+        sampleRate88200,
+        sampleRate96000
+    ]
+
+    /// Default fallback sample rate for S/PDIF and compatibility mode (48 kHz).
+    public static let spdifFallbackSampleRate: Double = sampleRate48000
+
+    /// Tolerance for sample rate comparison (Hz).
+    public static let sampleRateComparisonTolerance: Double = 0.1
+
+    // MARK: - Buffer Configuration
+
+    /// Default device buffer size in frames when query fails.
+    public static let defaultDeviceBufferFrameSize: UInt32 = 512
+
+    /// Default number of pre-allocated buffers in the buffer pool.
+    public static let defaultBufferPoolSize: Int = 8
+
+    /// Buffer duration factor relative to sample rate (100ms of audio).
+    public static let bufferDurationFactor: Double = 0.1
+
+    /// Safety margin for buffer timing to prevent starvation (80% of buffer duration).
+    public static let bufferTimingSafetyFactor: Double = 0.8
+
+    /// Nanoseconds per second, used for sleep timing calculations.
+    public static let nanosecondsPerSecond: UInt64 = 1_000_000_000
+
+    // MARK: - Device Configuration
+
+    /// Delay after setting device sample rate to allow hardware to settle (seconds).
+    public static let deviceConfigSettleDelay: TimeInterval = 0.2
+
+    // MARK: - Playback Behavior
+
+    /// Time threshold (seconds) for previous-track behavior.
+    /// If current playback position exceeds this value, "previous" restarts the current track
+    /// instead of going to the previous track.
+    public static let previousTrackRestartThreshold: TimeInterval = 3.0
+
+    // MARK: - Bit Depth
+
+    /// Fallback bit depths when device stream formats cannot be queried.
+    public static let fallbackBitDepths: [Int] = [16, 24, 32]
+
+    /// Default bit depth for compressed formats when actual depth is unknown.
+    public static let defaultCompressedFormatBitDepth: UInt32 = 24
+
+    // MARK: - Silence Detection (Currently Disabled)
+
+    /// Number of initial render callbacks to skip for pipeline initialization.
+    public static let silenceDetectionGracePeriod: Int = 20
+
+    /// Number of consecutive silent buffers before triggering a fallback.
+    public static let silentBufferFailureThreshold: Int = 100
+
+    /// RMS energy threshold for silence detection (-60 dB).
+    public static let rmsSilenceThreshold: Float = 0.001
+
+    /// Maximum value for 24-bit signed integer normalization (2^23 - 1).
+    public static let pcm24BitMaxValue: Float = 8_388_607.0
+}

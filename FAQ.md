@@ -117,7 +117,7 @@ BitPerfectCore is an audio engine, not a complete player. Playlist management is
 
 ### What's the current status?
 
-BitPerfectCore is in early development (Phase 0). We're designing the architecture and implementing core components. See [ROADMAP.md](ROADMAP.md) for details.
+BitPerfectCore is in active development (v0.5.0) with core playback features complete through Phase 5. See [ROADMAP.md](ROADMAP.md) for details and [CHANGELOG.md](CHANGELOG.md) for what's been implemented.
 
 ### When will v1.0 be released?
 
@@ -250,5 +250,5 @@ Yes! The MIT License allows commercial use. See [LICENSE](LICENSE) for details.
 
 ---
 
-**Last Updated:** January 16, 2026  
+**Last Updated:** June 2026  
 **Note:** This FAQ will be updated as the project develops and more questions arise.

@@ -22,10 +22,10 @@ public final class AudioUnitRenderer {
     // MARK: - Constants for Silence Detection (CURRENTLY DISABLED)
     // These constants are preserved for future re-enablement of silence detection
     // once proper S/PDIF device capability detection is implemented
-    private static let INITIAL_BUFFER_GRACE_PERIOD = 20  // Skip first N callbacks for pipeline initialization
-    private static let SILENT_BUFFER_FAILURE_THRESHOLD = 100  // Consecutive silent buffers before triggering fallback
-    private static let RMS_SILENCE_THRESHOLD: Float = 0.001  // -60dB threshold for silence detection
-    private static let PCM_24BIT_MAX_VALUE: Float = 8388607.0  // 2^23 - 1 for 24-bit integer normalization
+    private static let INITIAL_BUFFER_GRACE_PERIOD = AudioConstants.silenceDetectionGracePeriod
+    private static let SILENT_BUFFER_FAILURE_THRESHOLD = AudioConstants.silentBufferFailureThreshold
+    private static let RMS_SILENCE_THRESHOLD: Float = AudioConstants.rmsSilenceThreshold
+    private static let PCM_24BIT_MAX_VALUE: Float = AudioConstants.pcm24BitMaxValue
     
     private var audioUnit: AudioUnit?
     private var device: AudioDevice?
@@ -99,38 +99,29 @@ public final class AudioUnitRenderer {
         self.consecutiveSilentBuffers = 0  // Reset silence counter
         self.playbackFailureDetected = false  // Reset failure flag
         
-        // Log comprehensive device information for debugging
-        print("🎧 ═══════════════════════════════════════════════════════")
-        print("🎧 AUDIO DEVICE INFORMATION")
-        print("🎧 ═══════════════════════════════════════════════════════")
-        print("   Name: \(device.name)")
-        print("   Manufacturer: \(device.manufacturer)")
-        print("   UID: \(device.uid)")
-        print("   Device ID: \(device.id)")
-        print("   Channels: \(device.channels)")
-        print("   Is Default: \(device.isDefault)")
-        print("   Is Built-in: \(device.isBuiltIn)")
+        // Log device information
+        Log.renderer.info("Audio device: \(device.name) (\(device.manufacturer))")
+        Log.renderer.debug("UID: \(device.uid) | ID: \(device.id) | Channels: \(device.channels)")
+        Log.renderer.debug("Default: \(device.isDefault) | Built-in: \(device.isBuiltIn)")
         
         // Show current data source if available
         if let dataSource = device.getDataSource() {
-            print("   Current Data Source: \(dataSource)")
-            
-            // Identify output type based on data source
             let sourceLower = dataSource.lowercased()
+            let outputType: String
             if sourceLower.contains("optical") || sourceLower.contains("digital") {
-                print("   Output Type: Digital/Optical (S/PDIF)")
+                outputType = "Digital/Optical (S/PDIF)"
             } else if sourceLower.contains("internal") || sourceLower.contains("speaker") {
-                print("   Output Type: Built-in Analog")
+                outputType = "Built-in Analog"
             } else if sourceLower.contains("headphone") {
-                print("   Output Type: Headphone Jack")
+                outputType = "Headphone Jack"
             } else {
-                print("   Output Type: \(dataSource)")
+                outputType = dataSource
             }
+            Log.renderer.info("Output type: \(outputType)")
         }
         
-        print("   Supported Sample Rates: \(device.supportedSampleRates.map { "\($0)Hz" }.joined(separator: ", "))")
-        print("   Supported Bit Depths: \(device.supportedBitDepths.map { "\($0)-bit" }.joined(separator: ", "))")
-        print("🎧 ═══════════════════════════════════════════════════════")
+        Log.renderer.debug("Supported rates: \(device.supportedSampleRates.map { "\($0)Hz" }.joined(separator: ", "))")
+        Log.renderer.debug("Supported depths: \(device.supportedBitDepths.map { "\($0)-bit" }.joined(separator: ", "))")
         
         // Open audio file with ExtAudioFile API
         var audioFile: ExtAudioFileRef?
@@ -153,12 +144,8 @@ public final class AudioUnitRenderer {
             throw BitPerfectError.operationFailed("Failed to get file format: \(status)")
         }
         
-        print("📖 File format:")
-        print("   Sample Rate: \(fileASBD.mSampleRate)Hz")
-        print("   Bit Depth: \(fileASBD.mBitsPerChannel)-bit")
-        print("   Channels: \(fileASBD.mChannelsPerFrame)")
-        print("   Format ID: \(fileASBD.mFormatID)")
-        print("   Format Flags: \(fileASBD.mFormatFlags)")
+        Log.renderer.info("File format: \(fileASBD.mSampleRate)Hz, \(fileASBD.mBitsPerChannel)-bit, \(fileASBD.mChannelsPerFrame)ch")
+        Log.renderer.debug("Format ID: \(fileASBD.mFormatID) | Flags: \(fileASBD.mFormatFlags)")
         
         // CRITICAL: For compressed formats (FLAC, ALAC), we need the decompressed PCM format
         // For uncompressed formats (WAV, AIFF), we use the file format directly
@@ -167,7 +154,7 @@ public final class AudioUnitRenderer {
         if fileASBD.mFormatID == kAudioFormatLinearPCM {
             // Uncompressed PCM - use file format directly (TRUE bit-perfect)
             clientFormat = fileASBD
-            print("✨ Uncompressed PCM - using native format (TRUE bit-perfect)")
+            Log.renderer.info("Uncompressed PCM - using native format (TRUE bit-perfect)")
         } else {
             // Compressed format (FLAC, ALAC) - get the decompressed PCM format
             // This is still bit-perfect because we're getting the exact PCM data
@@ -176,14 +163,14 @@ public final class AudioUnitRenderer {
             let bitDepth: UInt32
             if let metadataBitDepth = metadata?.bitDepth, metadataBitDepth > 0 {
                 bitDepth = UInt32(metadataBitDepth)
-                print("📖 Using metadata bit depth: \(bitDepth)-bit")
+                Log.renderer.debug("Using metadata bit depth: \(bitDepth)-bit")
             } else if fileASBD.mBitsPerChannel > 0 {
                 bitDepth = fileASBD.mBitsPerChannel
-                print("📖 Using file format bit depth: \(bitDepth)-bit")
+                Log.renderer.debug("Using file format bit depth: \(bitDepth)-bit")
             } else {
                 // Fallback to 24-bit for compressed formats (safer than 16-bit)
-                bitDepth = 24
-                print("⚠️ Bit depth unknown, defaulting to 24-bit for compressed format")
+                bitDepth = AudioConstants.defaultCompressedFormatBitDepth
+                Log.renderer.warning("Bit depth unknown, defaulting to \(AudioConstants.defaultCompressedFormatBitDepth)-bit for compressed format")
             }
             
             clientFormat = AudioStreamBasicDescription(
@@ -203,8 +190,8 @@ public final class AudioUnitRenderer {
             clientFormat.mBytesPerFrame = bytesPerSample * clientFormat.mChannelsPerFrame
             clientFormat.mBytesPerPacket = clientFormat.mBytesPerFrame
             
-            print("✨ Compressed format - decompressing to PCM (TRUE bit-perfect)")
-            print("   Decompressed: \(clientFormat.mSampleRate)Hz, \(clientFormat.mBitsPerChannel)-bit, \(clientFormat.mChannelsPerFrame)ch")
+            Log.renderer.info("Compressed format - decompressing to PCM (TRUE bit-perfect)")
+            Log.renderer.debug("Decompressed: \(clientFormat.mSampleRate)Hz, \(clientFormat.mBitsPerChannel)-bit, \(clientFormat.mChannelsPerFrame)ch")
         }
         
         // Use DeviceCapabilityHelper to determine target sample rate with priority logic
@@ -223,10 +210,10 @@ public final class AudioUnitRenderer {
             if let maxRate = effectiveMax, requestedRate > maxRate {
                 // Compatibility mode or other limitation takes precedence
                 finalTargetRate = min(requestedRate, maxRate)
-                print("🎯 Explicit target rate \(requestedRate)Hz limited to \(finalTargetRate)Hz by device capability")
+                Log.renderer.info("Explicit target rate \(requestedRate)Hz limited to \(finalTargetRate)Hz by device capability")
             } else {
                 finalTargetRate = requestedRate
-                print("🎯 Using explicitly requested target rate: \(requestedRate)Hz")
+                Log.renderer.debug("Using explicitly requested target rate: \(requestedRate)Hz")
             }
         } else {
             // Use helper recommendation
@@ -235,9 +222,9 @@ public final class AudioUnitRenderer {
         
         // Apply sample rate conversion if needed
         if finalTargetRate != fileRate {
-            print("🔄 Sample rate conversion: \(fileRate)Hz → \(finalTargetRate)Hz")
+            Log.renderer.info("Sample rate conversion: \(fileRate)Hz → \(finalTargetRate)Hz")
             if let limitation = helper.getLimitationDescription(for: device) {
-                print("   Reason: \(limitation)")
+                Log.renderer.debug("Reason: \(limitation)")
             }
             clientFormat.mSampleRate = finalTargetRate
         }
@@ -272,19 +259,18 @@ public final class AudioUnitRenderer {
         if clientFormat.mSampleRate != fileASBD.mSampleRate {
             let ratio = clientFormat.mSampleRate / fileASBD.mSampleRate
             frameLength = Int64(Double(frameLength) * ratio)
-            print("📊 Adjusted frame count for downsampling: \(frameLength) frames")
+            Log.renderer.debug("Adjusted frame count for downsampling: \(frameLength) frames")
         }
         
         self.totalFrames = frameLength
         self.currentFrame = 0
         
-        print("📊 File length: \(frameLength) frames (\(Double(frameLength) / clientFormat.mSampleRate) seconds)")
+        Log.renderer.info("File length: \(frameLength) frames (\(Double(frameLength) / clientFormat.mSampleRate) seconds)")
         
         // Set device physical format to match file format (sample rate + bit depth + channels)
         // This is the proper way to configure the device for bit-perfect playback
         let sampleRateManager = SampleRateManager()
-        print("🔧 Configuring device physical format:")
-        print("   Target: \(clientFormat.mSampleRate)Hz, \(clientFormat.mBitsPerChannel)-bit, \(clientFormat.mChannelsPerFrame)ch")
+        Log.renderer.info("Configuring device physical format: \(clientFormat.mSampleRate)Hz, \(clientFormat.mBitsPerChannel)-bit, \(clientFormat.mChannelsPerFrame)ch")
         
         let actualDeviceFormat = try sampleRateManager.setDevicePhysicalFormat(device.id, format: clientFormat)
         
@@ -293,10 +279,7 @@ public final class AudioUnitRenderer {
         let verifiedFormat = try verifyActualHardwareFormat(deviceId: device.id)
         
         if verifiedFormat.mSampleRate != clientFormat.mSampleRate {
-            print("❌ DEVICE FORMAT MISMATCH DETECTED!")
-            print("   Requested: \(clientFormat.mSampleRate)Hz")
-            print("   Actual hardware: \(verifiedFormat.mSampleRate)Hz")
-            print("   Device rejected the requested format")
+            Log.renderer.error("Device format mismatch: requested \(clientFormat.mSampleRate)Hz, actual \(verifiedFormat.mSampleRate)Hz")
             
             // Throw error to trigger immediate fallback (don't wait for silent buffer detection)
             throw BitPerfectError.deviceFormatRejected(
@@ -305,12 +288,11 @@ public final class AudioUnitRenderer {
             )
         }
         
-        print("✅ Hardware format verified: \(verifiedFormat.mSampleRate)Hz matches requested format")
+        Log.renderer.info("Hardware format verified: \(verifiedFormat.mSampleRate)Hz matches requested format")
         
         // CRITICAL: If device changed bit depth, we must update our client format to match
         if actualDeviceFormat.mBitsPerChannel != clientFormat.mBitsPerChannel {
-            print("🔧 Adjusting client format to match device bit depth")
-            print("   Updating from \(clientFormat.mBitsPerChannel)-bit to \(actualDeviceFormat.mBitsPerChannel)-bit")
+            Log.renderer.info("Adjusting client format: \(clientFormat.mBitsPerChannel)-bit to \(actualDeviceFormat.mBitsPerChannel)-bit")
             
             // Update client format to match device
             clientFormat.mBitsPerChannel = actualDeviceFormat.mBitsPerChannel
@@ -329,7 +311,7 @@ public final class AudioUnitRenderer {
                 throw BitPerfectError.operationFailed("Failed to update client format with device bit depth: \(status)")
             }
             
-            print("✅ ExtAudioFile client format updated to match device")
+            Log.renderer.debug("ExtAudioFile client format updated to match device")
         }
         
         // Update fileFormat to match the actual format we're using
@@ -349,8 +331,8 @@ public final class AudioUnitRenderer {
         // Just set up AudioUnit with the configured format
         try setupAudioUnitWithFormat(fileFormat)
         
-        print("✅ AudioUnit configured with format:")
-        print("   \(fileFormat.mSampleRate)Hz, \(fileFormat.mBitsPerChannel)-bit, \(fileFormat.mChannelsPerFrame)ch")
+        let fmt = fileFormat
+        Log.renderer.info("AudioUnit configured: \(fmt.mSampleRate)Hz, \(fmt.mBitsPerChannel)-bit, \(fmt.mChannelsPerFrame)ch")
     }
     
     private func setupAudioUnitWithFormat(_ format: AudioStreamBasicDescription) throws {
@@ -454,7 +436,7 @@ public final class AudioUnitRenderer {
             throw BitPerfectError.operationFailed("Failed to initialize AudioUnit: \(status)")
         }
         
-        print("✅ AudioUnit initialized for TRUE bit-perfect playback")
+        Log.renderer.info("AudioUnit initialized for TRUE bit-perfect playback")
     }
     
     /// Render callback - reads audio data directly from ExtAudioFile
@@ -471,17 +453,6 @@ public final class AudioUnitRenderer {
         
         let bufferList = UnsafeMutableAudioBufferListPointer(ioData)
         
-        // Log render callbacks for debugging
-        // print(">>>>>>>>>>")
-        // print("🎵 Render callback #\(renderCallbackCount + 1):")
-        // print("   Requested frames: \(inNumberFrames)")
-        // print("   Sample rate: \(fileFormat.mSampleRate)Hz")
-        // print("   Current position: \(currentFrame)/\(totalFrames)")
-        // print("   Buffer count: \(bufferList.count)")
-
-        // for i in 0..<bufferList.count {
-        //     print("      > Buffer[\(i)] size: \(bufferList[i].mDataByteSize) bytes")
-        // }
         
         renderCallbackCount += 1  // Always increment
         
@@ -490,7 +461,6 @@ public final class AudioUnitRenderer {
         let status = ExtAudioFileRead(file, &frameCount, ioData)
         
         if status != noErr {
-            print("⚠️ ExtAudioFileRead error: \(status) at frame \(currentFrame)")
             // Fill with silence on error
             for i in 0..<bufferList.count {
                 if let data = bufferList[i].mData {
@@ -500,15 +470,6 @@ public final class AudioUnitRenderer {
             return noErr
         }
         
-        // Log if we got zero frames (unexpected)
-        if frameCount == 0 && currentFrame < totalFrames {
-            print("⚠️ ExtAudioFileRead returned 0 frames at position \(currentFrame)/\(totalFrames)")
-        }
-        
-        // Warn if fewer frames returned than requested
-        if frameCount < inNumberFrames {
-            print("   ⚠️ Partial read: got \(frameCount) frames, expected \(inNumberFrames)")
-        }
         
         // ============================================================================
         // TEMPORARILY DISABLED: RMS-based silence detection
@@ -687,9 +648,9 @@ public final class AudioUnitRenderer {
         
         if status == noErr {
             self.exclusiveMode = true
-            print("✅ Exclusive mode enabled (bit-perfect)")
+            Log.renderer.info("Exclusive mode enabled (bit-perfect)")
         } else {
-            print("⚠️ Could not enable exclusive mode: \(status)")
+            Log.renderer.warning("Could not enable exclusive mode: \(status)")
         }
     }
     
@@ -714,7 +675,7 @@ public final class AudioUnitRenderer {
             &actualFormat
         )
         
-        print("🔍 AudioObjectGetPropertyData status: \(status)")
+        Log.renderer.debug("verifyActualHardwareFormat status: \(status)")
         
         guard status == noErr else {
             throw BitPerfectError.operationFailed("Failed to query actual hardware format: \(status)")
@@ -727,8 +688,7 @@ public final class AudioUnitRenderer {
     public func cacheDeviceLimitation(maxSampleRate: Double) {
         guard let device = device else { return }
         Self.deviceLimitations[device.uid] = maxSampleRate
-        print("💾 Cached device limitation: \(device.name) max \(maxSampleRate)Hz")
-        print("   Future playback on this device will use \(maxSampleRate)Hz directly")
+        Log.renderer.info("Cached device limitation: \(device.name) max \(maxSampleRate)Hz")
     }
     
     private func disableExclusiveMode() {
@@ -751,7 +711,7 @@ public final class AudioUnitRenderer {
         )
         
         self.exclusiveMode = false
-        print("✓ Exclusive mode disabled")
+        Log.renderer.info("Exclusive mode disabled")
     }
     
     public func start() throws {
@@ -765,7 +725,7 @@ public final class AudioUnitRenderer {
         }
         
         isRunning = true
-        print("▶️ AudioUnit playback started (TRUE bit-perfect mode)")
+        Log.renderer.info("AudioUnit playback started (TRUE bit-perfect mode)")
     }
     
     public func stop() {
@@ -773,7 +733,7 @@ public final class AudioUnitRenderer {
         
         AudioOutputUnitStop(audioUnit)
         isRunning = false
-        print("⏹ AudioUnit playback stopped")
+        Log.renderer.info("AudioUnit playback stopped")
     }
     
     private func cleanup() {
@@ -815,6 +775,6 @@ public final class AudioUnitRenderer {
         currentFrame = clampedFrame
         positionLock.unlock()
         
-        print("⏩ Seeked to \(time)s (frame \(clampedFrame))")
+        Log.renderer.debug("Seeked to \(time)s (frame \(clampedFrame))")
     }
 }

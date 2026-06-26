@@ -77,7 +77,7 @@ public final class BitPerfectEngine {
         do {
             self.currentMetadata = try decoder.metadata(from: url)
         } catch {
-            print("⚠️ Could not load metadata: \(error.localizedDescription)")
+            Log.engine.warning("Could not load metadata: \(error.localizedDescription)")
         }
         
         self.currentFileURL = url
@@ -99,7 +99,7 @@ public final class BitPerfectEngine {
         }
         
         // Log device info (detailed logging happens in AudioUnitRenderer.initialize)
-        print("✨ TRUE bit-perfect playback mode")
+        Log.engine.info("TRUE bit-perfect playback mode")
         
         // Detect file sample rate
         let sampleRateManager = SampleRateManager()
@@ -145,21 +145,21 @@ public final class BitPerfectEngine {
         // Setup playback failure callback for automatic 48kHz fallback
         renderer.onPlaybackFailure = { [weak self] reason, currentPosition in
             guard let self = self else { return }
-            print("🔄 Automatic retry triggered: \(reason)")
-            print("   Current position: \(currentPosition)s")
+            Log.engine.info("Automatic retry triggered: \(reason)")
+            Log.engine.debug("Current position: \(currentPosition)s")
             
             // Stop current playback
             renderer.stop()
             
             // Reinitialize with 48kHz fallback
             do {
-                print("🔄 Retrying with 48kHz fallback...")
+                Log.engine.info("Retrying with 48kHz fallback...")
                 try renderer.initialize(
                     device: device,
                     fileURL: url,
                     metadata: self.currentMetadata,
                     useExclusiveMode: useExclusiveMode,
-                    targetSampleRate: 48000.0  // Force 48kHz
+                    targetSampleRate: AudioConstants.spdifFallbackSampleRate
                 )
                 
                 // Resume from same position
@@ -167,16 +167,16 @@ public final class BitPerfectEngine {
                 try renderer.start()
                 
                 // Cache the limitation for future playback (persistent learning)
-                renderer.cacheDeviceLimitation(maxSampleRate: 48000.0)
+                renderer.cacheDeviceLimitation(maxSampleRate: AudioConstants.spdifFallbackSampleRate)
                 
                 // Update playback sample rate
-                self.playbackSampleRateValue = 48000.0
+                self.playbackSampleRateValue = AudioConstants.spdifFallbackSampleRate
                 
-                print("✅ Automatic retry successful - playing at 48kHz")
-                print("   Future playback on this device will use 48kHz directly")
+                Log.engine.info("Automatic retry successful - playing at 48kHz")
+                Log.engine.debug("Future playback on this device will use 48kHz directly")
                 
             } catch {
-                print("❌ Automatic retry failed: \(error)")
+                Log.engine.error("Automatic retry failed: \(error.localizedDescription)")
                 self.stop()
             }
         }
@@ -202,17 +202,17 @@ public final class BitPerfectEngine {
         } catch let error as BitPerfectError {
             // Handle device format rejection - try next lower supported rate
             if case .deviceFormatRejected(let requested, let actual) = error {
-                print("🔄 Device format rejected (\(requested)Hz → \(actual)Hz)")
+                Log.engine.info("Device format rejected (\(requested)Hz → \(actual)Hz)")
                 
                 // Get device supported rates in descending order
                 let supportedRates = device.supportedSampleRates.sorted(by: >)
-                print("   Device supported rates: \(supportedRates.map { "\($0)Hz" }.joined(separator: ", "))")
+                Log.engine.debug("Device supported rates: \(supportedRates.map { "\($0)Hz" }.joined(separator: ", "))")
                 
                 // Find next lower rate than what we requested
                 // If no lower rate available, use 48kHz as last resort
-                let fallbackRate = supportedRates.first { $0 < requested } ?? 48000.0
+                let fallbackRate = supportedRates.first { $0 < requested } ?? AudioConstants.spdifFallbackSampleRate
                 
-                print("   Retrying with \(fallbackRate)Hz fallback...")
+                Log.engine.info("Retrying with \(fallbackRate)Hz fallback...")
                 
                 do {
                     // Reinitialize with calculated fallback rate
@@ -237,10 +237,10 @@ public final class BitPerfectEngine {
                     isPlaying = true
                     stateSubject.send(.playing)
                     
-                    print("✅ Automatic fallback successful - playing at \(fallbackRate)Hz")
+                    Log.engine.info("Automatic fallback successful - playing at \(fallbackRate)Hz")
                     completion?(nil)
                 } catch {
-                    print("❌ Automatic fallback failed: \(error)")
+                    Log.engine.error("Automatic fallback failed: \(error.localizedDescription)")
                     completion?(error)
                 }
             } else {

@@ -54,9 +54,9 @@ public class DeviceCapabilityTester {
         // Get device's reported supported rates (sorted high to low)
         let supportedRates = device.supportedSampleRates.sorted(by: >)
         
-        print("🧪 Starting capability test for: \(device.name)")
-        print("   Original sample rate: \(originalSampleRate ?? 0)Hz")
-        print("   Testing rates: \(supportedRates.map { "\($0)Hz" }.joined(separator: ", "))")
+        Log.device.info("Starting capability test for: \(device.name)")
+        let backedUpRate = originalSampleRate ?? 0
+        Log.device.debug("Original rate: \(backedUpRate)Hz | Testing: \(supportedRates.map { "\($0)Hz" }.joined(separator: ", "))")
         
         // Test from highest to lowest
         testNextRate(
@@ -77,21 +77,21 @@ public class DeviceCapabilityTester {
     ) {
         guard index < rates.count else {
             // All rates failed - shouldn't happen
-            print("⚠️ All sample rates failed test")
+            Log.device.warning("All sample rates failed test")
             restoreDeviceSettings()
             completion(nil)
             return
         }
         
         let rate = rates[index]
-        print("🎵 Testing sample rate: \(rate)Hz")
+        Log.device.info("Testing sample rate: \(rate)Hz")
         
         // Generate and play test tone at this rate
         playTestTone(at: rate, device: device) { [weak self] success in
             guard let self = self else { return }
             
             if !success {
-                print("❌ Failed to play test tone at \(rate)Hz")
+                Log.device.error("Failed to play test tone at \(rate)Hz")
                 // Try next lower rate
                 self.testNextRate(
                     device: device,
@@ -107,12 +107,12 @@ public class DeviceCapabilityTester {
             userPrompt(rate) { userHearsAudio in
                 if userHearsAudio {
                     // Success! This is the max rate
-                    print("✅ Verified max sample rate: \(rate)Hz")
+                    Log.device.info("Verified max sample rate: \(rate)Hz")
                     self.restoreDeviceSettings()
                     completion(rate)
                 } else {
                     // Try next lower rate
-                    print("👎 User did not hear clear audio at \(rate)Hz")
+                    Log.device.info("User did not hear clear audio at \(rate)Hz")
                     self.testNextRate(
                         device: device,
                         rates: rates,
@@ -158,7 +158,7 @@ public class DeviceCapabilityTester {
                 }
             }
         } catch {
-            print("⚠️ Failed to play test tone: \(error)")
+            Log.device.error("Failed to play test tone: \(error.localizedDescription)")
             stopPlayback()
             // Call completion on main thread for UI updates
             DispatchQueue.main.async {
@@ -215,7 +215,7 @@ public class DeviceCapabilityTester {
         // This changes the device format that will be visible in MIDI Setup
         let sampleRateManager = SampleRateManager()
         try sampleRateManager.setDeviceSampleRate(device.id, sampleRate: sampleRate)
-        print("🔧 Device sample rate set to \(sampleRate)Hz (visible in MIDI Setup)")
+        Log.device.debug("Device sample rate set to \(sampleRate)Hz")
         
         // Configure format (32-bit float stereo)
         var format = AudioStreamBasicDescription(
@@ -294,7 +294,7 @@ public class DeviceCapabilityTester {
         }
         
         isPlaying = true
-        print("▶️ Test tone playback started")
+        Log.device.debug("Test tone playback started")
     }
     
     private func stopPlayback() {
@@ -307,7 +307,7 @@ public class DeviceCapabilityTester {
         self.audioUnit = nil
         isPlaying = false
         
-        print("⏹️ Test tone playback stopped")
+        Log.device.debug("Test tone playback stopped")
     }
     
     // MARK: - Render Callback
@@ -386,10 +386,10 @@ public class DeviceCapabilityTester {
         do {
             originalSampleRate = try sampleRateManager.getCurrentSampleRate(device: device)
             testDevice = device
-            print("📋 Backed up device settings:")
-            print("   Original sample rate: \(originalSampleRate ?? 0)Hz")
+            let rate = originalSampleRate ?? 0
+            Log.device.debug("Backed up device settings: original rate \(rate)Hz")
         } catch {
-            print("⚠️ Failed to backup device settings: \(error)")
+            Log.device.warning("Failed to backup device settings: \(error.localizedDescription)")
             originalSampleRate = nil
             testDevice = nil
         }
@@ -399,26 +399,26 @@ public class DeviceCapabilityTester {
     private func restoreDeviceSettings() {
         guard let device = testDevice,
               let originalRate = originalSampleRate else {
-            print("⚠️ No device settings to restore")
+            Log.device.warning("No device settings to restore")
             return
         }
         
         let sampleRateManager = SampleRateManager()
         do {
             try sampleRateManager.setDeviceSampleRate(device.id, sampleRate: originalRate)
-            print("🔄 Restored device sample rate to \(originalRate)Hz")
+            Log.device.info("Restored device sample rate to \(originalRate)Hz")
             
             // Clear backup state
             originalSampleRate = nil
             testDevice = nil
         } catch {
-            print("⚠️ Failed to restore device settings: \(error)")
+            Log.device.warning("Failed to restore device settings: \(error.localizedDescription)")
         }
     }
     
     /// Public method to manually restore settings (for cancellation)
     public func cancelTest() {
-        print("🛑 Test cancelled - restoring device settings")
+        Log.device.info("Test cancelled - restoring device settings")
         stopPlayback()
         restoreDeviceSettings()
     }

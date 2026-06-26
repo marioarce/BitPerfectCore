@@ -108,28 +108,32 @@ public struct AudioDevice: Identifiable, Equatable, Hashable {
         
         var sourceID = dataSource
         var nameRef: Unmanaged<CFString>?
-        var translation = AudioValueTranslation(
-            mInputData: &sourceID,
-            mInputDataSize: UInt32(MemoryLayout<UInt32>.size),
-            mOutputData: &nameRef,
-            mOutputDataSize: UInt32(MemoryLayout<CFString>.size)
-        )
         
-        dataSize = UInt32(MemoryLayout<AudioValueTranslation>.size)
-        
-        let nameStatus = AudioObjectGetPropertyData(
-            id,
-            &propertyAddress,
-            0,
-            nil,
-            &dataSize,
-            &translation
-        )
+        let nameStatus: OSStatus = withUnsafeMutablePointer(to: &sourceID) { sourcePtr in
+            withUnsafeMutablePointer(to: &nameRef) { namePtr in
+                var translation = AudioValueTranslation(
+                    mInputData: sourcePtr,
+                    mInputDataSize: UInt32(MemoryLayout<UInt32>.size),
+                    mOutputData: namePtr,
+                    mOutputDataSize: UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+                )
+                
+                dataSize = UInt32(MemoryLayout<AudioValueTranslation>.size)
+                
+                return AudioObjectGetPropertyData(
+                    id,
+                    &propertyAddress,
+                    0,
+                    nil,
+                    &dataSize,
+                    &translation
+                )
+            }
+        }
         
         if nameStatus == noErr, let cfString = nameRef?.takeUnretainedValue() {
             return cfString as String
         }
-        
         return nil
     }
     
@@ -216,16 +220,18 @@ extension AudioDevice {
         )
         
         var cfString: CFString?
-        var propertySize = UInt32(MemoryLayout<CFString>.size)
+        var propertySize = UInt32(MemoryLayout<CFString?>.size)
         
-        let status = AudioObjectGetPropertyData(
-            id,
-            &propertyAddress,
-            0,
-            nil,
-            &propertySize,
-            &cfString
-        )
+        let status = withUnsafeMutablePointer(to: &cfString) { ptr in
+            AudioObjectGetPropertyData(
+                id,
+                &propertyAddress,
+                0,
+                nil,
+                &propertySize,
+                ptr
+            )
+        }
         
         guard status == noErr, let string = cfString else {
             return nil
