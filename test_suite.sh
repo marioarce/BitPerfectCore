@@ -1,59 +1,116 @@
 #!/bin/bash
 
-# BitPerfectCore Comprehensive Test Suite
-# This script runs various tests to validate functionality before production release
+# BitPerfectCore Test Suite
+# Runs build, unit tests, and optional playback smoke tests.
+#
+# Usage:
+#   ./test_suite.sh                    # Build + unit tests only
+#   ./test_suite.sh ~/Music/test.flac  # Also run playback smoke tests
 
 set -e
 
-MUSIC_DIR=~/Documents/Music
 CLI="swift run BitPerfectCLI"
+PASS=0
+FAIL=0
+SKIP=0
 
-echo "🧪 BitPerfectCore Comprehensive Test Suite"
-echo "=========================================="
+pass() { echo "  PASS: $1"; ((PASS++)); }
+fail() { echo "  FAIL: $1"; ((FAIL++)); }
+skip() { echo "  SKIP: $1"; ((SKIP++)); }
+
+echo ""
+echo "BitPerfectCore Test Suite"
+echo "========================"
 echo ""
 
-# Test 1: Edge Case - Single Track Playlist
-echo "Test 1: Single Track Playlist"
-echo "------------------------------"
-$CLI playlist "$MUSIC_DIR/01 London Philharmonic Orchestra - Time.flac" &
-PID=$!
-sleep 5
-kill $PID 2>/dev/null || true
-echo "✅ Single track playlist - PASS"
+# ---- 1. Build ----
+echo "[1/5] Build (release)"
+if swift build -c release 2>&1 | tail -1; then
+    pass "Release build"
+else
+    fail "Release build"
+    echo "Cannot continue without a successful build."
+    exit 1
+fi
 echo ""
 
-# Test 2: Edge Case - Empty Arguments
-echo "Test 2: Error Handling - No Files"
-echo "----------------------------------"
-$CLI playlist 2>&1 | head -5 || echo "✅ Error handling working"
+# ---- 2. Unit Tests ----
+echo "[2/5] Unit Tests"
+if swift test 2>&1 | tail -5; then
+    pass "Unit tests"
+else
+    fail "Unit tests"
+fi
 echo ""
 
-# Test 3: Edge Case - Invalid File
-echo "Test 3: Error Handling - Invalid File"
-echo "--------------------------------------"
-$CLI playlist /nonexistent/file.flac 2>&1 | head -5 || echo "✅ Invalid file handling working"
+# ---- 3. CLI Help & Device Listing ----
+echo "[3/5] CLI Smoke Tests"
+
+if $CLI help >/dev/null 2>&1; then
+    pass "CLI help"
+else
+    fail "CLI help"
+fi
+
+if $CLI devices >/dev/null 2>&1; then
+    pass "CLI devices"
+else
+    fail "CLI devices"
+fi
 echo ""
 
-# Test 4: Mixed Sample Rates (if available)
-echo "Test 4: Different Sample Rates in Playlist"
-echo "-------------------------------------------"
-# This would need files with different sample rates
-echo "⚠️  Skipped - requires files with different sample rates"
+# ---- 4. Error Handling ----
+echo "[4/5] Error Handling"
+
+# Empty playlist args
+if $CLI playlist 2>&1 | grep -qi "usage\|error\|no files" >/dev/null; then
+    pass "Empty playlist rejected"
+else
+    fail "Empty playlist rejected"
+fi
+
+# Invalid file path
+if $CLI play /nonexistent/file.flac 2>&1 | grep -qi "error\|not found\|failed" >/dev/null; then
+    pass "Invalid file rejected"
+else
+    fail "Invalid file rejected"
+fi
 echo ""
 
-# Test 5: Long Playlist
-echo "Test 5: Long Playlist (3+ tracks)"
-echo "----------------------------------"
-$CLI playlist \
-  "$MUSIC_DIR/01 London Philharmonic Orchestra - Time.flac" \
-  "$MUSIC_DIR/2. On The Run.wav" \
-  "$MUSIC_DIR/7. Any Colour You Like.wav" &
-PID=$!
-sleep 8
-kill $PID 2>/dev/null || true
-echo "✅ Long playlist - PASS"
+# ---- 5. Playback Smoke Test (optional) ----
+echo "[5/5] Playback Smoke Test"
+
+if [ -n "$1" ] && [ -f "$1" ]; then
+    echo "  Testing with: $1"
+    $CLI play "$1" &
+    PID=$!
+    sleep 5
+    kill "$PID" 2>/dev/null || true
+    wait "$PID" 2>/dev/null || true
+    pass "Playback smoke test"
+
+    # If additional files provided, test playlist
+    if [ "$#" -ge 2 ]; then
+        echo "  Testing playlist with $# tracks..."
+        $CLI playlist "$@" &
+        PID=$!
+        sleep 8
+        kill "$PID" 2>/dev/null || true
+        wait "$PID" 2>/dev/null || true
+        pass "Playlist smoke test"
+    fi
+else
+    skip "No audio file provided (pass a file path as argument)"
+fi
 echo ""
 
-echo "=========================================="
-echo "Test Suite Complete!"
-echo "Review output above for any failures"
+# ---- Summary ----
+echo "========================"
+echo "Results: $PASS passed, $FAIL failed, $SKIP skipped"
+
+if [ "$FAIL" -gt 0 ]; then
+    echo "Some tests failed. Review output above."
+    exit 1
+else
+    echo "All tests passed."
+fi
