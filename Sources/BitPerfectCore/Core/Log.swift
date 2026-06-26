@@ -70,21 +70,21 @@ public struct LogCategory {
 
     /// Log a debug-level message (suppressed in release by default).
     public func debug(_ message: String) {
-        os_log(.debug, log: log, "%{public}s", message)
+        os_log(.debug, log: log, "[BPC] %{public}s", message)
     }
 
     /// Log an informational message.
     public func info(_ message: String) {
-        os_log(.info, log: log, "%{public}s", message)
+        os_log(.info, log: log, "[BPC] %{public}s", message)
     }
 
     /// Log a warning (recoverable issue).
     public func warning(_ message: String) {
-        os_log(.default, log: log, "[warning] %{public}s", message)
+        os_log(.default, log: log, "[BPC][warning] %{public}s", message)
     }
 
     /// Log an error (functionality affected).
     public func error(_ message: String) {
-        os_log(.error, log: log, "%{public}s", message)
+        os_log(.error, log: log, "[BPC] %{public}s", message)
     }
 }
