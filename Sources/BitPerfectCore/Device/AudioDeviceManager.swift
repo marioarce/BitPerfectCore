@@ -53,7 +53,7 @@ public final class AudioDeviceManager {
         
         let defaultOutputID = try getDefaultOutputDeviceID()
         
-        return try deviceIDs.compactMap { deviceID in
+        return deviceIDs.compactMap { deviceID in
             try? createAudioDevice(from: deviceID, isDefault: deviceID == defaultOutputID)
         }
     }
@@ -203,7 +203,7 @@ public final class AudioDeviceManager {
         )
         
         var dataSize: UInt32 = 0
-        var status = AudioObjectGetPropertyDataSize(
+        let status = AudioObjectGetPropertyDataSize(
             deviceID,
             &propertyAddress,
             0,
@@ -215,21 +215,23 @@ public final class AudioDeviceManager {
             return "Unknown"
         }
         
-        var name: CFString = "" as CFString
-        status = AudioObjectGetPropertyData(
-            deviceID,
-            &propertyAddress,
-            0,
-            nil,
-            &dataSize,
-            &name
-        )
+        var name: CFString? = nil
+        let nameStatus = withUnsafeMutablePointer(to: &name) { ptr in
+            AudioObjectGetPropertyData(
+                deviceID,
+                &propertyAddress,
+                0,
+                nil,
+                &dataSize,
+                ptr
+            )
+        }
         
-        guard status == noErr else {
+        guard nameStatus == noErr, let resolvedName = name else {
             return "Unknown"
         }
         
-        return name as String
+        return resolvedName as String
     }
     
     private func getSupportedSampleRates(_ deviceID: AudioDeviceID) throws -> [Double] {
@@ -251,7 +253,7 @@ public final class AudioDeviceManager {
         
         // If device doesn't support querying available rates, return common rates
         guard status == noErr, dataSize > 0 else {
-            return [44100, 48000, 88200, 96000]
+            return AudioConstants.fallbackSampleRates
         }
         
         let rangeCount = Int(dataSize) / MemoryLayout<AudioValueRange>.size
@@ -267,7 +269,7 @@ public final class AudioDeviceManager {
         )
         
         guard status == noErr else {
-            return [44100, 48000, 88200, 96000]
+            return AudioConstants.fallbackSampleRates
         }
         
         // Extract discrete sample rates from ranges
@@ -278,7 +280,7 @@ public final class AudioDeviceManager {
                 sampleRates.insert(range.mMinimum)
             } else {
                 // For ranges, add common rates within the range
-                let commonRates: [Double] = [44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000]
+                let commonRates = AudioConstants.commonSampleRates
                 for rate in commonRates {
                     if rate >= range.mMinimum && rate <= range.mMaximum {
                         sampleRates.insert(rate)
@@ -291,7 +293,55 @@ public final class AudioDeviceManager {
     }
     
     private func getSupportedBitDepths(_ deviceID: AudioDeviceID) throws -> [Int] {
-        [16, 24, 32]
+        var propertyAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioStreamPropertyAvailablePhysicalFormats,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+
+        // Get output stream IDs first
+        var streamsAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyStreams,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+
+        var dataSize: UInt32 = 0
+        var status = AudioObjectGetPropertyDataSize(deviceID, &streamsAddress, 0, nil, &dataSize)
+        guard status == noErr, dataSize > 0 else {
+            return AudioConstants.fallbackBitDepths
+        }
+
+        let streamCount = Int(dataSize) / MemoryLayout<AudioStreamID>.size
+        var streamIDs = [AudioStreamID](repeating: 0, count: streamCount)
+        status = AudioObjectGetPropertyData(deviceID, &streamsAddress, 0, nil, &dataSize, &streamIDs)
+        guard status == noErr else {
+            return AudioConstants.fallbackBitDepths
+        }
+
+        var bitDepths = Set<Int>()
+        for streamID in streamIDs {
+            var formatSize: UInt32 = 0
+            status = AudioObjectGetPropertyDataSize(streamID, &propertyAddress, 0, nil, &formatSize)
+            guard status == noErr, formatSize > 0 else { continue }
+
+            let formatCount = Int(formatSize) / MemoryLayout<AudioStreamRangedDescription>.size
+            var formats = [AudioStreamRangedDescription](
+                repeating: AudioStreamRangedDescription(),
+                count: formatCount
+            )
+            status = AudioObjectGetPropertyData(streamID, &propertyAddress, 0, nil, &formatSize, &formats)
+            guard status == noErr else { continue }
+
+            for fmt in formats {
+                let bits = Int(fmt.mFormat.mBitsPerChannel)
+                if bits > 0 {
+                    bitDepths.insert(bits)
+                }
+            }
+        }
+
+        return bitDepths.isEmpty ? AudioConstants.fallbackBitDepths : bitDepths.sorted()
     }
     
     private func getDeviceChannels(_ deviceID: AudioDeviceID) throws -> Int {
@@ -330,7 +380,6 @@ public final class AudioDeviceManager {
             return 2
         }
         
-        let bufferList = bufferListPointer.pointee
         var totalChannels = 0
         
         let buffers = UnsafeMutableAudioBufferListPointer(bufferListPointer)

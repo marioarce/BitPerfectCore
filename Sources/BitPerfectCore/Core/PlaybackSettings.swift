@@ -20,7 +20,7 @@ public struct PlaybackSettings: Codable {
     
     public init(
         digitalOutCompatibleMode: Bool = false,
-        digitalOutMaxSampleRate: Double = 48000.0
+        digitalOutMaxSampleRate: Double = AudioConstants.spdifFallbackSampleRate
     ) {
         self.digitalOutCompatibleMode = digitalOutCompatibleMode
         self.digitalOutMaxSampleRate = digitalOutMaxSampleRate
@@ -74,7 +74,7 @@ public class PlaybackSettingsManager {
             let decoder = JSONDecoder()
             return try decoder.decode(PlaybackSettings.self, from: data)
         } catch {
-            print("⚠️ Failed to load playback settings: \(error)")
+            Log.settings.warning("Failed to load playback settings: \(error.localizedDescription)")
             return .default
         }
     }
@@ -85,9 +85,9 @@ public class PlaybackSettingsManager {
             encoder.outputFormatting = .prettyPrinted
             let data = try encoder.encode(settings)
             userDefaults.set(data, forKey: settingsKey)
-            print("✅ Saved playback settings")
+            Log.settings.debug("Saved playback settings")
         } catch {
-            print("⚠️ Failed to save playback settings: \(error)")
+            Log.settings.warning("Failed to save playback settings: \(error.localizedDescription)")
         }
     }
     
@@ -98,7 +98,7 @@ public class PlaybackSettingsManager {
         var current = settings
         current.digitalOutCompatibleMode = enabled
         settings = current
-        print("✅ Compatible mode: \(enabled ? "ON" : "OFF")")
+        Log.settings.info("Compatible mode: \(enabled ? "ON" : "OFF")")
     }
     
     /// Update digital out max sample rate
@@ -106,6 +106,6 @@ public class PlaybackSettingsManager {
         var current = settings
         current.digitalOutMaxSampleRate = rate
         settings = current
-        print("✅ Digital out max sample rate: \(rate)Hz")
+        Log.settings.info("Digital out max sample rate: \(rate)Hz")
     }
 }

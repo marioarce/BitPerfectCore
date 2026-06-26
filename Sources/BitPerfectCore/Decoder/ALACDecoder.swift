@@ -34,7 +34,7 @@ public final class ALACDecoder: FormatDecoder {
         var albumArtist: String?
         var genre: String?
         var year: Int?
-        var trackNumber: Int?
+        let trackNumber: Int? = nil
         var artwork: Data?
         
         let asset = AVURLAsset(url: url)
