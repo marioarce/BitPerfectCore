@@ -154,7 +154,7 @@ public final class SampleRateManager {
             if range.mMinimum == range.mMaximum {
                 sampleRates.insert(range.mMinimum)
             } else {
-                let commonRates: [Double] = [44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000]
+                let commonRates = AudioConstants.commonSampleRates
                 for rate in commonRates {
                     if rate >= range.mMinimum && rate <= range.mMaximum {
                         sampleRates.insert(rate)
@@ -189,7 +189,7 @@ public final class SampleRateManager {
             return
         }
         
-        Thread.sleep(forTimeInterval: 0.2)
+        Thread.sleep(forTimeInterval: AudioConstants.deviceConfigSettleDelay)
     }
     
     /// Reads back the actual physical format the device is using
@@ -247,7 +247,7 @@ public final class SampleRateManager {
             throw BitPerfectError.operationFailed("Failed to set device physical format: \(status)")
         }
         
-        Thread.sleep(forTimeInterval: 0.2)
+        Thread.sleep(forTimeInterval: AudioConstants.deviceConfigSettleDelay)
         
         // CRITICAL: Read back the actual format to verify device accepted it
         if let actualFormat = getDevicePhysicalFormat(deviceID) {

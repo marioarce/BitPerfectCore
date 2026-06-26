@@ -251,7 +251,7 @@ public final class AudioDeviceManager {
         
         // If device doesn't support querying available rates, return common rates
         guard status == noErr, dataSize > 0 else {
-            return [44100, 48000, 88200, 96000]
+            return AudioConstants.fallbackSampleRates
         }
         
         let rangeCount = Int(dataSize) / MemoryLayout<AudioValueRange>.size
@@ -267,7 +267,7 @@ public final class AudioDeviceManager {
         )
         
         guard status == noErr else {
-            return [44100, 48000, 88200, 96000]
+            return AudioConstants.fallbackSampleRates
         }
         
         // Extract discrete sample rates from ranges
@@ -278,7 +278,7 @@ public final class AudioDeviceManager {
                 sampleRates.insert(range.mMinimum)
             } else {
                 // For ranges, add common rates within the range
-                let commonRates: [Double] = [44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000]
+                let commonRates = AudioConstants.commonSampleRates
                 for rate in commonRates {
                     if rate >= range.mMinimum && rate <= range.mMaximum {
                         sampleRates.insert(rate)

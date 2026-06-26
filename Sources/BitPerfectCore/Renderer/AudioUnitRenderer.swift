@@ -22,10 +22,10 @@ public final class AudioUnitRenderer {
     // MARK: - Constants for Silence Detection (CURRENTLY DISABLED)
     // These constants are preserved for future re-enablement of silence detection
     // once proper S/PDIF device capability detection is implemented
-    private static let INITIAL_BUFFER_GRACE_PERIOD = 20  // Skip first N callbacks for pipeline initialization
-    private static let SILENT_BUFFER_FAILURE_THRESHOLD = 100  // Consecutive silent buffers before triggering fallback
-    private static let RMS_SILENCE_THRESHOLD: Float = 0.001  // -60dB threshold for silence detection
-    private static let PCM_24BIT_MAX_VALUE: Float = 8388607.0  // 2^23 - 1 for 24-bit integer normalization
+    private static let INITIAL_BUFFER_GRACE_PERIOD = AudioConstants.silenceDetectionGracePeriod
+    private static let SILENT_BUFFER_FAILURE_THRESHOLD = AudioConstants.silentBufferFailureThreshold
+    private static let RMS_SILENCE_THRESHOLD: Float = AudioConstants.rmsSilenceThreshold
+    private static let PCM_24BIT_MAX_VALUE: Float = AudioConstants.pcm24BitMaxValue
     
     private var audioUnit: AudioUnit?
     private var device: AudioDevice?
@@ -182,8 +182,8 @@ public final class AudioUnitRenderer {
                 print("📖 Using file format bit depth: \(bitDepth)-bit")
             } else {
                 // Fallback to 24-bit for compressed formats (safer than 16-bit)
-                bitDepth = 24
-                print("⚠️ Bit depth unknown, defaulting to 24-bit for compressed format")
+                bitDepth = AudioConstants.defaultCompressedFormatBitDepth
+                print("⚠️ Bit depth unknown, defaulting to \(AudioConstants.defaultCompressedFormatBitDepth)-bit for compressed format")
             }
             
             clientFormat = AudioStreamBasicDescription(

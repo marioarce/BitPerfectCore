@@ -179,12 +179,12 @@ struct BitPerfectCLI {
         }
         print("\nDevice Sample Rate: \(formatSampleRate(currentRate))")
         
-        if abs(currentRate - metadata.sampleRate) > 0.1 {
+        if abs(currentRate - metadata.sampleRate) > AudioConstants.sampleRateComparisonTolerance {
             print("⚠️  Configuring device to match file sample rate...")
             do {
                 try sampleRateManager.matchDeviceRate(device: device, to: metadata.sampleRate)
                 let newRate = try sampleRateManager.getCurrentSampleRate(device: device)
-            if abs(newRate - metadata.sampleRate) < 0.1 {
+            if abs(newRate - metadata.sampleRate) < AudioConstants.sampleRateComparisonTolerance {
                 print("✓ Device configured to \(formatSampleRate(newRate))")
             } else {
                 print("⚠️  Device sample rate could not be changed (device limitation)")
@@ -425,7 +425,7 @@ struct BitPerfectCLI {
             let newRate = try sampleRateManager.getCurrentSampleRate(device: device)
             print("✓ Success! Device configured to \(formatSampleRate(newRate))")
             
-            if abs(newRate - sampleRate) < 0.1 {
+            if abs(newRate - sampleRate) < AudioConstants.sampleRateComparisonTolerance {
                 print("✓ Sample rate matches exactly")
             } else {
                 print("⚠️  Warning: Sample rate mismatch (requested: \(formatSampleRate(sampleRate)), actual: \(formatSampleRate(newRate)))")

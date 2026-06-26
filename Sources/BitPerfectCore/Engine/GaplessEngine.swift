@@ -193,8 +193,8 @@ public final class GaplessEngine {
     private func feedAudioBuffers() async throws {
         guard let file = currentFile else { return }
         
-        let bufferSize = AVAudioFrameCount(file.processingFormat.sampleRate * 0.1)
-        let sleepTime = UInt64(Double(bufferSize) / file.processingFormat.sampleRate * 0.8 * 1_000_000_000)
+        let bufferSize = AVAudioFrameCount(file.processingFormat.sampleRate * AudioConstants.bufferDurationFactor)
+        let sleepTime = UInt64(Double(bufferSize) / file.processingFormat.sampleRate * AudioConstants.bufferTimingSafetyFactor * Double(AudioConstants.nanosecondsPerSecond))
         
         while isPlaying && currentFrame < file.length {
             guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: bufferSize) else {
@@ -347,7 +347,7 @@ public final class GaplessEngine {
     }
     
     public func previous() async throws {
-        if currentTime > 3.0 {
+        if currentTime > AudioConstants.previousTrackRestartThreshold {
             currentFrame = 0
             renderer.clearBuffers()
         } else {

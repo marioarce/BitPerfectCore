@@ -20,7 +20,7 @@ public struct PlaybackSettings: Codable {
     
     public init(
         digitalOutCompatibleMode: Bool = false,
-        digitalOutMaxSampleRate: Double = 48000.0
+        digitalOutMaxSampleRate: Double = AudioConstants.spdifFallbackSampleRate
     ) {
         self.digitalOutCompatibleMode = digitalOutCompatibleMode
         self.digitalOutMaxSampleRate = digitalOutMaxSampleRate

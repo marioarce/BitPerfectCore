@@ -52,7 +52,7 @@ public final class AudioRenderer {
     private var format: AVAudioFormat?
     
     /// Device buffer size in frames
-    private var deviceBufferFrameSize: UInt32 = 512
+    private var deviceBufferFrameSize: UInt32 = AudioConstants.defaultDeviceBufferFrameSize
     
     /// Whether exclusive mode (hog mode) is active
     private var exclusiveMode = false
@@ -140,7 +140,7 @@ public final class AudioRenderer {
         self.deviceBufferFrameSize = try getDeviceBufferSize(device: device)
         print("🔧 Device IOBuffer size: \(deviceBufferFrameSize) frames")
         
-        self.bufferManager = BufferManager(format: format, bufferSize: deviceBufferFrameSize, poolSize: 8)
+        self.bufferManager = BufferManager(format: format, bufferSize: deviceBufferFrameSize, poolSize: AudioConstants.defaultBufferPoolSize)
         
         if useExclusiveMode {
             try enableExclusiveMode()
@@ -170,8 +170,8 @@ public final class AudioRenderer {
         )
         
         guard status == noErr else {
-            print("⚠️ Failed to get device buffer size, using default: 512 frames")
-            return 512
+            print("⚠️ Failed to get device buffer size, using default: \(AudioConstants.defaultDeviceBufferFrameSize) frames")
+            return AudioConstants.defaultDeviceBufferFrameSize
         }
         
         return bufferSize

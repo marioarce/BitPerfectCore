@@ -159,7 +159,7 @@ public final class BitPerfectEngine {
                     fileURL: url,
                     metadata: self.currentMetadata,
                     useExclusiveMode: useExclusiveMode,
-                    targetSampleRate: 48000.0  // Force 48kHz
+                    targetSampleRate: AudioConstants.spdifFallbackSampleRate
                 )
                 
                 // Resume from same position
@@ -167,10 +167,10 @@ public final class BitPerfectEngine {
                 try renderer.start()
                 
                 // Cache the limitation for future playback (persistent learning)
-                renderer.cacheDeviceLimitation(maxSampleRate: 48000.0)
+                renderer.cacheDeviceLimitation(maxSampleRate: AudioConstants.spdifFallbackSampleRate)
                 
                 // Update playback sample rate
-                self.playbackSampleRateValue = 48000.0
+                self.playbackSampleRateValue = AudioConstants.spdifFallbackSampleRate
                 
                 print("✅ Automatic retry successful - playing at 48kHz")
                 print("   Future playback on this device will use 48kHz directly")
@@ -210,7 +210,7 @@ public final class BitPerfectEngine {
                 
                 // Find next lower rate than what we requested
                 // If no lower rate available, use 48kHz as last resort
-                let fallbackRate = supportedRates.first { $0 < requested } ?? 48000.0
+                let fallbackRate = supportedRates.first { $0 < requested } ?? AudioConstants.spdifFallbackSampleRate
                 
                 print("   Retrying with \(fallbackRate)Hz fallback...")
                 
