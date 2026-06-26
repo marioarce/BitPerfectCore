@@ -19,11 +19,11 @@ public final class SampleRateManager {
     /// Matches the device format to the source format (sample rate + bit depth).
     /// This is the proper way to configure a device for bit-perfect playback.
     public func matchDeviceRate(device: AudioDevice, to sampleRate: Double) throws {
-        print("🔧 Attempting to set device sample rate to \(sampleRate)Hz")
-        print("   Device supported rates: \(device.supportedSampleRates)")
+        Log.sampleRate.info("Setting device sample rate to \(sampleRate)Hz")
+        Log.sampleRate.debug("Device supported rates: \(device.supportedSampleRates)")
         
         guard device.supports(sampleRate: sampleRate) else {
-            print("❌ Sample rate \(sampleRate)Hz NOT supported by device!")
+            Log.sampleRate.error("Sample rate \(sampleRate)Hz not supported by device")
             throw BitPerfectError.unsupportedSampleRate(
                 requested: sampleRate,
                 supported: device.supportedSampleRates
@@ -33,7 +33,7 @@ public final class SampleRateManager {
         // Note: This only sets sample rate, not complete format
         // For bit-perfect playback, use setDevicePhysicalFormat instead
         try setDeviceSampleRate(device.id, sampleRate: sampleRate)
-        print("✅ Device sample rate set to \(sampleRate)Hz")
+        Log.sampleRate.info("Device sample rate set to \(sampleRate)Hz")
     }
     
     /// Validates that a device supports the specified sample rate.
@@ -80,7 +80,7 @@ public final class SampleRateManager {
             )
         }
         
-        print("⚠️ Sample rate \(requestedRate)Hz not supported, downsampling to \(targetRate)Hz")
+        Log.sampleRate.info("Sample rate \(requestedRate)Hz not supported, downsampling to \(targetRate)Hz")
         try setDeviceSampleRate(device.id, sampleRate: targetRate)
         return targetRate
     }
@@ -214,7 +214,7 @@ public final class SampleRateManager {
         )
         
         guard status == noErr else {
-            print("⚠️ Failed to get device physical format: \(status)")
+            Log.sampleRate.warning("Failed to get device physical format: \(status)")
             return nil
         }
         
@@ -242,8 +242,8 @@ public final class SampleRateManager {
         )
         
         guard status == noErr else {
-            print("⚠️ Failed to set device physical format: \(status)")
-            print("   Requested: \(format.mSampleRate)Hz, \(format.mBitsPerChannel)-bit, \(format.mChannelsPerFrame)ch")
+            Log.sampleRate.error("Failed to set device physical format: \(status)")
+            Log.sampleRate.error("Requested: \(format.mSampleRate)Hz, \(format.mBitsPerChannel)-bit, \(format.mChannelsPerFrame)ch")
             throw BitPerfectError.operationFailed("Failed to set device physical format: \(status)")
         }
         
@@ -251,23 +251,22 @@ public final class SampleRateManager {
         
         // CRITICAL: Read back the actual format to verify device accepted it
         if let actualFormat = getDevicePhysicalFormat(deviceID) {
-            print("✅ Device physical format set:")
-            print("   Requested: \(format.mSampleRate)Hz, \(format.mBitsPerChannel)-bit, \(format.mChannelsPerFrame)ch")
-            print("   Actual:    \(actualFormat.mSampleRate)Hz, \(actualFormat.mBitsPerChannel)-bit, \(actualFormat.mChannelsPerFrame)ch")
+            Log.sampleRate.info("Device physical format set")
+            Log.sampleRate.debug("Requested: \(format.mSampleRate)Hz, \(format.mBitsPerChannel)-bit, \(format.mChannelsPerFrame)ch")
+            Log.sampleRate.debug("Actual:    \(actualFormat.mSampleRate)Hz, \(actualFormat.mBitsPerChannel)-bit, \(actualFormat.mChannelsPerFrame)ch")
             
             // Warn if device changed the format
             if actualFormat.mSampleRate != format.mSampleRate {
-                print("⚠️ WARNING: Device changed sample rate from \(format.mSampleRate)Hz to \(actualFormat.mSampleRate)Hz")
-                print("   This device may not support the requested sample rate!")
+                Log.sampleRate.warning("Device changed sample rate from \(format.mSampleRate)Hz to \(actualFormat.mSampleRate)Hz")
+                Log.sampleRate.warning("This device may not support the requested sample rate")
             }
             if actualFormat.mBitsPerChannel != format.mBitsPerChannel {
-                print("⚠️ WARNING: Device changed bit depth from \(format.mBitsPerChannel)-bit to \(actualFormat.mBitsPerChannel)-bit")
+                Log.sampleRate.warning("Device changed bit depth from \(format.mBitsPerChannel)-bit to \(actualFormat.mBitsPerChannel)-bit")
             }
             
             return actualFormat
         } else {
-            print("✅ Device physical format set:")
-            print("   \(format.mSampleRate)Hz, \(format.mBitsPerChannel)-bit, \(format.mChannelsPerFrame)ch")
+            Log.sampleRate.info("Device physical format set: \(format.mSampleRate)Hz, \(format.mBitsPerChannel)-bit, \(format.mChannelsPerFrame)ch")
             return format
         }
     }
