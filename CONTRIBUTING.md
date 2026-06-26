@@ -4,9 +4,9 @@ Thank you for your interest in contributing to BitPerfectCore! This document pro
 
 ## Project Status
 
-**Current Phase:** Early Development (Private MVP)
+**Current Phase:** Active Development
 
-BitPerfectCore is currently in private development while we work toward the MVP (Minimum Viable Product). We're building the foundation and core architecture before opening up to broader community contributions.
+BitPerfectCore is an open-source project actively working toward v1.0. We welcome community contributions as we refine the core architecture and expand format support.
 
 ## Getting Started
 
@@ -399,5 +399,5 @@ Your contributions help make BitPerfectCore better for everyone. We appreciate y
 ---
 
 **Maintainer:** Mario Alberto Arce  
-**Last Updated:** January 16, 2026  
-**Project Status:** Private Development (MVP Phase)
+**Last Updated:** June 2026  
+**Project Status:** Active Development (v0.5.0)

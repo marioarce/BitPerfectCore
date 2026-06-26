@@ -216,5 +216,5 @@ Percentage of code executed by tests.
 
 ---
 
-**Last Updated:** January 16, 2026  
+**Last Updated:** June 2026  
 **Note:** This glossary will be expanded as the project develops.

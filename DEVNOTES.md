@@ -443,9 +443,9 @@ private var currentTrackIndex: Int        // Current position
 
 ## Contact & Maintenance
 
-**Last Updated:** January 17, 2026  
-**Maintainer:** BitPerfectCore Team  
-**Version:** 0.4.0 (Phase 4 Complete)
+**Last Updated:** June 2026  
+**Maintainer:** Mario Alberto Arce  
+**Version:** 0.5.0
 
 For questions about design decisions, consult this document first.
 For implementation details, see inline code documentation.
