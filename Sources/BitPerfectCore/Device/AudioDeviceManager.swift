@@ -53,7 +53,7 @@ public final class AudioDeviceManager {
         
         let defaultOutputID = try getDefaultOutputDeviceID()
         
-        return try deviceIDs.compactMap { deviceID in
+        return deviceIDs.compactMap { deviceID in
             try? createAudioDevice(from: deviceID, isDefault: deviceID == defaultOutputID)
         }
     }
@@ -203,7 +203,7 @@ public final class AudioDeviceManager {
         )
         
         var dataSize: UInt32 = 0
-        var status = AudioObjectGetPropertyDataSize(
+        let status = AudioObjectGetPropertyDataSize(
             deviceID,
             &propertyAddress,
             0,
@@ -215,21 +215,23 @@ public final class AudioDeviceManager {
             return "Unknown"
         }
         
-        var name: CFString = "" as CFString
-        status = AudioObjectGetPropertyData(
-            deviceID,
-            &propertyAddress,
-            0,
-            nil,
-            &dataSize,
-            &name
-        )
+        var name: CFString? = nil
+        let nameStatus = withUnsafeMutablePointer(to: &name) { ptr in
+            AudioObjectGetPropertyData(
+                deviceID,
+                &propertyAddress,
+                0,
+                nil,
+                &dataSize,
+                ptr
+            )
+        }
         
-        guard status == noErr else {
+        guard nameStatus == noErr, let resolvedName = name else {
             return "Unknown"
         }
         
-        return name as String
+        return resolvedName as String
     }
     
     private func getSupportedSampleRates(_ deviceID: AudioDeviceID) throws -> [Double] {
@@ -378,7 +380,6 @@ public final class AudioDeviceManager {
             return 2
         }
         
-        let bufferList = bufferListPointer.pointee
         var totalChannels = 0
         
         let buffers = UnsafeMutableAudioBufferListPointer(bufferListPointer)
