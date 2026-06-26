@@ -7,6 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Public Release Preparation (June 2026)
+
+#### Added
+- **AudioConstants** enum centralizing all magic numbers and domain-specific constants
+- **Log** enum with structured `os.Logger` logging (subsystem: `com.bitperfect.core`)
+- Module-level documentation in `BitPerfectCore.swift` with usage examples
+- `BitPerfectCore.version` constant
+
+#### Changed
+- Replaced all `print()` statements with categorized `os.Logger` calls
+- Extracted hard-coded values into `AudioConstants` across all source files
+- Moved `import AVFoundation` from bottom of `SampleRateManager.swift` to top
+
+#### Removed
+- Debug logging from real-time audio callbacks (AudioRenderer IOProc)
+  to prevent audio glitches from blocking I/O on the real-time thread
+- Debug counter variables (`callbackCount`, `enqueueCount`) from AudioRenderer
+- Empty `Utils/` directory
+
+### Phase 5: Production Hardening (January 2026)
+
+#### Added
+- **AudioUnitRenderer** for TRUE bit-perfect playback via AUHAL + ExtAudioFile
+- **DeviceCapabilityTester** with interactive test-tone workflow for S/PDIF devices
+- **DeviceCapabilityHelper** with priority-based sample rate resolution
+- **DeviceProfile** Core Data entity for persistent device capability storage
+- **DeviceProfileManager** with CRUD operations and legacy cache migration
+- **PlaybackSettings** with compatible mode for S/PDIF digital output
+- Automatic format rejection detection and fallback to lower sample rates
+- Hardware format verification after device configuration
+- `PlaylistManager.peekNext()` for correct next-track preloading
+
+#### Fixed
+- Preload logic bug: `preloadNextTrack()` was loading current track instead of next
+- Dynamic buffer timing replacing fixed 50ms sleep (adapts to sample rate)
+- Buffer cleanup between track transitions to prevent audio bleed
+- `isPreloadingNext` flag not reset on stop
+
 ### Phase 4: Gapless Playback & Playlist Management (January 2026)
 
 #### Added
