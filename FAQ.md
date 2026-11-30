@@ -63,7 +63,7 @@ Some devices may not support exclusive mode, in which case BitPerfectCore will f
 
 ### What are the system requirements?
 
-- macOS 13.0+ (Ventura)
+- macOS 10.15+ (Catalina)
 - Apple Silicon or Intel Mac
 - Swift 5.9+
 - Xcode 15.0+ (for development)
@@ -111,7 +111,7 @@ BitPerfectCore is designed for local file playback. Network streaming support ma
 
 ### Does BitPerfectCore support playlists?
 
-BitPerfectCore is an audio engine, not a complete player. Playlist management is the responsibility of the app using BitPerfectCore (like Perfecta).
+Yes, at the engine level. BitPerfectCore includes in-memory playlist and queue management (`Playlist`, `PlaylistManager`, `Track`) with next/previous, jump-to-track, repeat modes (off, one, all) and shuffle, and `GaplessEngine` plays from it. It is still an audio engine, not a complete player: saving and loading playlists to disk (persistence, which is a planned enhancement) and any playlist or library UI are the responsibility of the app using BitPerfectCore (like Perfecta).
 
 ## Project Questions
 
