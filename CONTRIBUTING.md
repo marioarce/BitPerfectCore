@@ -12,7 +12,7 @@ BitPerfectCore is an open-source project actively working toward v1.0. We welcom
 
 ### Prerequisites
 
-- macOS 13.0+ (Ventura)
+- macOS 10.15+ (Catalina)
 - Xcode 15.0+
 - Swift 5.9+
 - Git
