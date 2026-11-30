@@ -79,7 +79,7 @@ Add BitPerfectCore to your project via SPM:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/marioarce/BitPerfectCore.git", from: "0.1.0")
+    .package(url: "https://github.com/marioarce/BitPerfectCore.git", from: "0.4.0")
 ]
 ```
 
