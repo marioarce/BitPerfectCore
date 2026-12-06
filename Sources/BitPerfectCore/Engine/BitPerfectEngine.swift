@@ -341,9 +341,15 @@ public final class BitPerfectEngine {
         // Log device info (detailed logging happens in AudioUnitRenderer.initialize)
         Log.engine.info("Preparing playback (the status is reported once the device is configured)")
         
-        // Detect file sample rate
+        // The file's sample rate, from the metadata just read rather than opening the
+        // file once more
         let sampleRateManager = SampleRateManager()
-        let fileSampleRate = try sampleRateManager.detectSourceRate(from: url)
+        let fileSampleRate: Double
+        if let rate = currentMetadata?.sampleRate, rate > 0 {
+            fileSampleRate = rate
+        } else {
+            fileSampleRate = try sampleRateManager.detectSourceRate(from: url)
+        }
         self.originalSampleRateValue = fileSampleRate
         
         // Downsample only when the device cannot take the file's rate
