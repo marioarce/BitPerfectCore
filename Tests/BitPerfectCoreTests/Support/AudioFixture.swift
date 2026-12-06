@@ -67,12 +67,14 @@ enum AudioFixtureFactory {
         channels: Int = 2,
         frames: Int = 8192,
         silent: Bool = false,
+        seed: UInt64 = 0x5EED,
+        name: String? = nil,
         in directory: URL
     ) throws -> AudioFixture {
         // Silence is for tests that play through real hardware: noise at full scale is loud
         let samples = silent
             ? [Int32](repeating: 0, count: frames * channels)
-            : self.samples(frames: frames, channels: channels, bitDepth: bitDepth)
+            : self.samples(frames: frames, channels: channels, bitDepth: bitDepth, seed: seed)
 
         let fileExtension: String
         let fileType: AudioFileTypeID
@@ -96,9 +98,9 @@ enum AudioFixtureFactory {
             fileFormat = try losslessFormat(kAudioFormatFLAC, sampleRate: sampleRate, bitDepth: bitDepth, channels: channels)
         }
 
-        let url = directory.appendingPathComponent(
-            "\(container.rawValue)-\(bitDepth)bit-\(Int(sampleRate))Hz.\(fileExtension)"
-        )
+        // A name keeps several files of the same format apart in one directory
+        let baseName = name ?? "\(container.rawValue)-\(bitDepth)bit-\(Int(sampleRate))Hz"
+        let url = directory.appendingPathComponent("\(baseName).\(fileExtension)")
 
         var fileRef: ExtAudioFileRef?
         var status = ExtAudioFileCreateWithURL(
