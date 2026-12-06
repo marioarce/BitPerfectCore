@@ -167,12 +167,14 @@ public final class AudioUnitRenderer {
         switch bitDepthSource {
         case .fileFormat:
             Log.renderer.info("Uncompressed PCM - using native format")
-        case .metadata:
-            Log.renderer.debug("Using metadata bit depth: \(clientFormat.mBitsPerChannel)-bit")
         case .fileBitsPerChannel:
             Log.renderer.debug("Using file format bit depth: \(clientFormat.mBitsPerChannel)-bit")
+        case .formatFlags:
+            Log.renderer.debug("Using source bit depth from the format flags: \(clientFormat.mBitsPerChannel)-bit")
+        case .metadata:
+            Log.renderer.debug("Using metadata bit depth: \(clientFormat.mBitsPerChannel)-bit")
         case .defaultForCompressed:
-            Log.renderer.warning("Bit depth unknown, defaulting to \(AudioConstants.defaultCompressedFormatBitDepth)-bit for compressed format")
+            Log.renderer.warning("Source bit depth unknown, decoding to \(AudioConstants.defaultCompressedFormatBitDepth)-bit so nothing is truncated")
         }
         if bitDepthSource != .fileFormat {
             Log.renderer.info("Compressed format - decompressing to PCM")
