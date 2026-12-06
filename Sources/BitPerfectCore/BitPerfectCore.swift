@@ -8,7 +8,6 @@
 ///
 /// - ``BitPerfectEngine``: Playback with automatic format matching and fallback, and
 ///   gapless transitions to the next track when the formats match.
-/// - ``AudioRenderer``: Low-level IOProc-based renderer with buffer pooling.
 /// - ``AudioUnitRenderer``: AUHAL renderer using ExtAudioFile for true bit-perfect output.
 /// - ``AudioDeviceManager``: Device enumeration and capability detection.
 /// - ``SampleRateManager``: Device sample rate configuration and matching.

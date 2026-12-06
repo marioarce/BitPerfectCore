@@ -166,7 +166,6 @@ final class StreamDecoder: @unchecked Sendable {
             guard roomFrames > 0 else { break }
 
             var frames = UInt32(min(roomFrames, Self.chunkFrames))
-            // Filled field by field: this module has its own type named AudioBuffer
             var bufferList = AudioBufferList()
             bufferList.mNumberBuffers = 1
             bufferList.mBuffers.mNumberChannels = channels
