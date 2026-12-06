@@ -6,10 +6,10 @@ import AudioToolbox
 /// The engine builds one of these after every successful start, from the formats it
 /// really configured, so a player can tell the listener the truth: bit-perfect,
 /// downsampled, bit depth reduced, shared mode, fallback, and so on.
-public struct PlaybackStatus: Equatable {
+public struct PlaybackStatus: Equatable, Sendable {
 
     /// A sample rate and bit depth. `bitDepth` is nil when it could not be determined.
-    public struct Format: Equatable {
+    public struct Format: Equatable, Sendable {
         public let sampleRate: Double
         public let bitDepth: Int?
 
@@ -20,7 +20,7 @@ public struct PlaybackStatus: Equatable {
     }
 
     /// A difference between the file and what reaches the output.
-    public enum Deviation: Equatable {
+    public enum Deviation: Equatable, Sendable {
         /// The stream is resampled. `to < from` is a downsample.
         case resampled(from: Double, to: Double)
         /// Bits of the source are dropped (for example 24-bit sent as 16-bit).
