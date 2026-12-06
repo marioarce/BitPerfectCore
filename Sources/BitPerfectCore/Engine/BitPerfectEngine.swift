@@ -5,6 +5,12 @@ import CoreAudio
 
 /// Main orchestrator for bit-perfect audio playback.
 ///
+/// Gapless playback: `setNextTrack(url:)` sets the track to play when the current one
+/// ends. When both read into the same samples (same sample rate, bit depth and channel
+/// count), the next track follows with no gap. Otherwise the output is reconfigured for
+/// it, with a short silence, and the new status tells its format. `trackChangePublisher`
+/// reports each track that starts and how.
+///
 /// Threading: the engine is not thread-safe. Call every method and property on the
 /// queue given at creation (the main queue by default, which Perfecta uses); the
 /// publishers deliver there too, and so do the engine's own timers and device
@@ -37,6 +43,9 @@ public final class BitPerfectEngine {
     /// disconnection).
     private var suspendedPosition: TimeInterval?
     private var releaseWorkItem: DispatchWorkItem?
+    /// The track to play when the current one ends.
+    private var nextURL: URL?
+    private var nextMetadata: AudioMetadata?
     
     /// How long a pause keeps the output, in exclusive mode, before releasing it so
     /// other apps and system sounds can play. Resuming takes it back and continues
@@ -54,6 +63,7 @@ public final class BitPerfectEngine {
     private let stateSubject = CurrentValueSubject<PlaybackState, Never>(.stopped)
     private let statusSubject = CurrentValueSubject<PlaybackStatus?, Never>(nil)
     private let errorSubject = PassthroughSubject<BitPerfectError, Never>()
+    private let trackChangeSubject = PassthroughSubject<TrackChange, Never>()
     
     /// What is actually being played compared with the file. Nil when stopped.
     public var playbackStatus: PlaybackStatus? {
@@ -77,6 +87,23 @@ public final class BitPerfectEngine {
     /// default output.
     public var errorPublisher: AnyPublisher<BitPerfectError, Never> {
         errorSubject.eraseToAnyPublisher()
+    }
+    
+    /// Publishes every track that starts playing: one started with `play(url:)` or played
+    /// again after it ended, and each next track when it begins, with or without a gap.
+    /// Set the track after it with `setNextTrack(url:)` when this arrives.
+    public var trackChangePublisher: AnyPublisher<TrackChange, Never> {
+        trackChangeSubject.eraseToAnyPublisher()
+    }
+    
+    /// The track playing now, paused, or waiting to resume. Nil when stopped.
+    public var currentTrackURL: URL? {
+        currentFileURL
+    }
+    
+    /// The track set to play when the current one ends.
+    public var nextTrackURL: URL? {
+        nextURL
     }
     
     public var currentTime: TimeInterval {
@@ -134,14 +161,43 @@ public final class BitPerfectEngine {
     
     /// Plays an audio file with TRUE bit-perfect playback. The completion is called
     /// before this method returns.
+    ///
+    /// Any next track set before is cleared: set it again with `setNextTrack(url:)`.
     public func play(url: URL, useExclusiveMode: Bool = true, completion: ((Error?) -> Void)? = nil) {
         stop()
         do {
             try startTrack(url: url, useExclusiveMode: useExclusiveMode, at: 0)
             completion?(nil)
+            trackChangeSubject.send(TrackChange(url: url, transition: .started))
         } catch {
             completion?(error)
         }
+    }
+    
+    /// Sets the track to play when the current one ends, replacing any set before; nil
+    /// clears it.
+    ///
+    /// When it reads into the same samples as the current track (same sample rate, bit
+    /// depth and channel count, as on most albums), it follows with no gap: the output
+    /// keeps running and its first sample comes right after the last one of the current
+    /// track. Otherwise, once the current track has ended, the output is reconfigured
+    /// for it (a short silence) and the new playback status tells its format.
+    ///
+    /// - Throws: `BitPerfectError.unsupportedFormat` when the file's format is not
+    ///   supported; the next track is then cleared.
+    public func setNextTrack(url: URL?) throws {
+        nextURL = nil
+        nextMetadata = nil
+        if let url = url {
+            let format = formatDetector.detectFormat(url: url)
+            guard formatDetector.isSupported(format: format) else {
+                queueNextTrack()
+                throw BitPerfectError.unsupportedFormat
+            }
+            nextURL = url
+            nextMetadata = loadMetadata(url)
+        }
+        queueNextTrack()
     }
     
     /// Pauses playback.
@@ -167,6 +223,7 @@ public final class BitPerfectEngine {
             try startTrack(url: url, useExclusiveMode: useExclusiveModeValue, at: position)
         } else if stateSubject.value == .finished, let url = currentFileURL {
             try startTrack(url: url, useExclusiveMode: useExclusiveModeValue, at: 0)
+            trackChangeSubject.send(TrackChange(url: url, transition: .started))
         }
     }
     
@@ -175,6 +232,8 @@ public final class BitPerfectEngine {
         tearDownRenderer()
         isPlaying = false
         currentFileURL = nil
+        nextURL = nil
+        nextMetadata = nil
         fallbackReason = nil
         suspendedPosition = nil
         durationValue = 0
@@ -194,6 +253,64 @@ public final class BitPerfectEngine {
         }
         
         try renderer.seek(to: position)
+    }
+    
+    // MARK: - Next track
+    
+    /// Hands the next track to the renderer when it can follow with no gap. Otherwise,
+    /// or when no output is held now, it is started when the current track ends (or
+    /// queued again when playback resumes).
+    private func queueNextTrack() {
+        guard let renderer = audioUnitRenderer else { return }
+        guard let url = nextURL else {
+            renderer.clearNext()
+            return
+        }
+        do {
+            if try renderer.queueNext(url: url, metadata: nextMetadata) {
+                Log.engine.info("Next track follows with no gap: \(url.lastPathComponent)")
+            } else {
+                renderer.clearNext()
+                Log.engine.info("Next track has another format: the output is reconfigured for it when this track ends (\(url.lastPathComponent))")
+            }
+        } catch {
+            renderer.clearNext()
+            Log.engine.warning("Could not queue the next track, it starts when this track ends: \(error.localizedDescription)")
+        }
+    }
+    
+    /// The queued track is now heard: it becomes the current one.
+    private func nextTrackStartedWithoutGap() {
+        guard let renderer = audioUnitRenderer, let url = renderer.currentURL else { return }
+        currentFileURL = url
+        currentMetadata = nextMetadata
+        nextURL = nil
+        nextMetadata = nil
+        durationValue = renderer.duration
+        endOfTrackSeen = false
+        publishStatus()
+        Log.engine.info("Gapless transition to \(url.lastPathComponent)")
+        trackChangeSubject.send(TrackChange(url: url, transition: .gapless))
+    }
+    
+    /// The current track ended and the next one needs the output reconfigured: start it
+    /// like any track, so its status tells its own format.
+    private func startNextTrackAfterReconfiguring(_ url: URL) {
+        let previousSummary = playbackStatus?.summary
+        tearDownRenderer()
+        isPlaying = false
+        nextURL = nil
+        nextMetadata = nil
+        do {
+            try startTrack(url: url, useExclusiveMode: useExclusiveModeValue, at: 0)
+            Log.engine.info("Output reconfigured for \(url.lastPathComponent): \(previousSummary ?? "unknown") → \(playbackStatus?.summary ?? "unknown")")
+            trackChangeSubject.send(TrackChange(url: url, transition: .reconfigured))
+        } catch {
+            Log.engine.error("Could not start the next track \(url.lastPathComponent): \(error.localizedDescription)")
+            stateSubject.send(.finished)
+            statusSubject.send(nil)
+            errorSubject.send(error as? BitPerfectError ?? .operationFailed(error.localizedDescription))
+        }
     }
     
     // MARK: - Starting a track
@@ -308,6 +425,8 @@ public final class BitPerfectEngine {
         publishStatus()
         startEndOfTrackTimer()
         startMonitoring(device)
+        // Resuming after the output was released: the next track is queued again
+        queueNextTrack()
     }
     
     /// The device for the next track: the configured one; otherwise the last track's
@@ -369,6 +488,8 @@ public final class BitPerfectEngine {
             playbackSampleRateValue = retryRate
             fallbackReason = "playback failed at \(PlaybackStatus.formatRate(failedRate)) (\(reason)), retried at \(PlaybackStatus.formatRate(retryRate))"
             publishStatus()
+            // Reinitializing dropped the queued next track
+            queueNextTrack()
             
             Log.engine.info("Automatic retry successful - playing at \(retryRate)Hz")
         } catch {
@@ -379,8 +500,9 @@ public final class BitPerfectEngine {
     
     // MARK: - End of track
     
-    /// The render thread cannot call out, so the engine polls the flag the renderer
-    /// sets once every frame has been handed to the output.
+    /// The render thread cannot call out, so the engine polls the renderer: for the
+    /// queued next track being heard, and for every frame having been handed to the
+    /// output.
     private func startEndOfTrackTimer() {
         endOfTrackTimer?.cancel()
         endOfTrackSeen = false
@@ -395,7 +517,15 @@ public final class BitPerfectEngine {
     }
     
     private func checkEndOfTrack() {
-        guard isPlaying, let renderer = audioUnitRenderer, renderer.hasReachedEnd else {
+        guard isPlaying, let renderer = audioUnitRenderer else {
+            endOfTrackSeen = false
+            return
+        }
+        if renderer.advanceIfNextStarted() {
+            nextTrackStartedWithoutGap()
+            return
+        }
+        guard renderer.hasReachedEnd else {
             endOfTrackSeen = false
             return
         }
@@ -404,7 +534,11 @@ public final class BitPerfectEngine {
             endOfTrackSeen = true
             return
         }
-        finishTrack()
+        if let next = nextURL {
+            startNextTrackAfterReconfiguring(next)
+        } else {
+            finishTrack()
+        }
     }
     
     /// The track played to its end: release the output and report it.
@@ -502,6 +636,18 @@ public final class BitPerfectEngine {
     }
     
     // MARK: - Helpers
+    
+    /// The file's metadata, or nil when it cannot be read.
+    private func loadMetadata(_ url: URL) -> AudioMetadata? {
+        let format = formatDetector.detectFormat(url: url)
+        guard let decoder = formatDetector.decoder(for: format) else { return nil }
+        do {
+            return try decoder.metadata(from: url)
+        } catch {
+            Log.engine.warning("Could not load metadata: \(error.localizedDescription)")
+            return nil
+        }
+    }
     
     /// Publishes the renderer's status, with the fallback note when there is one.
     private func publishStatus() {
