@@ -194,28 +194,9 @@ public struct PlaybackStatus: Equatable, Sendable {
     }
 
     /// The real bit depth of the samples stored in a file, or nil when it cannot be told.
-    ///
-    /// Linear PCM carries it in `mBitsPerChannel`. ALAC and FLAC report 0 there and carry
-    /// the source depth in their format flags instead.
+    /// See `SourceBitDepth.of(_:)`.
     public static func sourceBitDepth(of fileFormat: AudioStreamBasicDescription) -> Int? {
-        if fileFormat.mBitsPerChannel > 0 {
-            return Int(fileFormat.mBitsPerChannel)
-        }
-        guard fileFormat.mFormatID == kAudioFormatAppleLossless || fileFormat.mFormatID == kAudioFormatFLAC else {
-            return nil
-        }
-        switch fileFormat.mFormatFlags {
-        case AudioFormatFlags(kAppleLosslessFormatFlag_16BitSourceData):
-            return 16
-        case AudioFormatFlags(kAppleLosslessFormatFlag_20BitSourceData):
-            return 20
-        case AudioFormatFlags(kAppleLosslessFormatFlag_24BitSourceData):
-            return 24
-        case AudioFormatFlags(kAppleLosslessFormatFlag_32BitSourceData):
-            return 32
-        default:
-            return nil
-        }
+        SourceBitDepth.of(fileFormat)
     }
 
     // MARK: - Helpers
