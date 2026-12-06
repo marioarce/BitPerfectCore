@@ -1,6 +1,7 @@
 import Foundation
 import AVFoundation
 import Combine
+import CoreAudio
 
 /// Main orchestrator for bit-perfect audio playback.
 ///
@@ -12,7 +13,15 @@ import Combine
 public final class BitPerfectEngine {
     
     private var audioUnitRenderer: AudioUnitRenderer?
+    /// The device set with `configure(device:)`. When nil, the engine chooses one.
+    private var configuredDevice: AudioDevice?
+    /// The device of the current, or last, track.
     private var device: AudioDevice?
+    /// Whether the next track should go to the current default output instead of the
+    /// last track's device. True at first, and after the default output changes while
+    /// the engine holds no device: holding one in exclusive mode can itself move the
+    /// default output, so a change seen then is not taken as the user's choice.
+    private var followDefaultOutput = true
     private var currentFileURL: URL?
     private var useExclusiveModeValue = true
     private var isPlaying = false
@@ -24,8 +33,12 @@ public final class BitPerfectEngine {
     /// Why the current track runs at a fallback rate, if it does, so every status
     /// published for it says so.
     private var fallbackReason: String?
+    /// Where to start again when the output was given up mid-track (disconnected).
+    private var suspendedPosition: TimeInterval?
     
     private let queue: DispatchQueue
+    private let systemListeners: PropertyListeners
+    private var deviceMonitor: DeviceMonitor?
     private var endOfTrackTimer: DispatchSourceTimer?
     /// Set when the end was first seen, so the output gets one more poll interval to
     /// play out what it already took before it is stopped.
@@ -33,6 +46,7 @@ public final class BitPerfectEngine {
     
     private let stateSubject = CurrentValueSubject<PlaybackState, Never>(.stopped)
     private let statusSubject = CurrentValueSubject<PlaybackStatus?, Never>(nil)
+    private let errorSubject = PassthroughSubject<BitPerfectError, Never>()
     
     /// What is actually being played compared with the file. Nil when stopped.
     public var playbackStatus: PlaybackStatus? {
@@ -50,8 +64,19 @@ public final class BitPerfectEngine {
         stateSubject.eraseToAnyPublisher()
     }
     
+    /// Publishes problems found during playback, for example
+    /// `BitPerfectError.deviceDisconnected` when the output goes away. The engine is
+    /// paused then, and `resume()` continues from the same position on the current
+    /// default output.
+    public var errorPublisher: AnyPublisher<BitPerfectError, Never> {
+        errorSubject.eraseToAnyPublisher()
+    }
+    
     public var currentTime: TimeInterval {
-        return audioUnitRenderer?.currentPosition ?? 0
+        if let renderer = audioUnitRenderer {
+            return renderer.currentPosition
+        }
+        return suspendedPosition ?? 0
     }
     
     public var duration: TimeInterval {
@@ -83,6 +108,10 @@ public final class BitPerfectEngine {
     public init(queue: DispatchQueue = .main) {
         self.queue = queue
         self.formatDetector = FormatDetector()
+        self.systemListeners = PropertyListeners(queue: queue)
+        systemListeners.add(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice) { [weak self] in
+            self?.defaultOutputChanged()
+        }
     }
     
     deinit {
@@ -90,7 +119,9 @@ public final class BitPerfectEngine {
     }
     
     /// Configures the engine with a device.
+    /// Every track plays on this device instead of one the engine chooses.
     public func configure(device: AudioDevice, useExclusiveMode: Bool = true) throws {
+        self.configuredDevice = device
         self.device = device
     }
     
@@ -123,6 +154,8 @@ public final class BitPerfectEngine {
             try renderer.start()
             isPlaying = true
             stateSubject.send(.playing)
+        } else if let position = suspendedPosition, let url = currentFileURL {
+            try startTrack(url: url, useExclusiveMode: useExclusiveModeValue, at: position)
         } else if stateSubject.value == .finished, let url = currentFileURL {
             try startTrack(url: url, useExclusiveMode: useExclusiveModeValue, at: 0)
         }
@@ -134,6 +167,7 @@ public final class BitPerfectEngine {
         isPlaying = false
         currentFileURL = nil
         fallbackReason = nil
+        suspendedPosition = nil
         durationValue = 0
         stateSubject.send(.stopped)
         statusSubject.send(nil)
@@ -141,6 +175,11 @@ public final class BitPerfectEngine {
     
     /// Seeks to a specific time.
     public func seek(to position: TimeInterval) throws {
+        if audioUnitRenderer == nil, suspendedPosition != nil {
+            // Not holding the output: play from there when resumed
+            suspendedPosition = max(0, min(position, durationValue))
+            return
+        }
         guard let renderer = audioUnitRenderer else {
             throw BitPerfectError.operationFailed("No audio renderer available")
         }
@@ -170,13 +209,7 @@ public final class BitPerfectEngine {
         self.currentFileURL = url
         self.useExclusiveModeValue = useExclusiveMode
         
-        // Get default device if not set
-        if device == nil {
-            self.device = try AudioDeviceManager().defaultOutputDevice()
-        }
-        guard let device = device else {
-            throw BitPerfectError.deviceNotFound
-        }
+        let device = try outputDevice()
         
         // Log device info (detailed logging happens in AudioUnitRenderer.initialize)
         Log.engine.info("Preparing playback (the status is reported once the device is configured)")
@@ -257,11 +290,39 @@ public final class BitPerfectEngine {
         }
         
         audioUnitRenderer = renderer
+        self.device = device
+        followDefaultOutput = false
+        suspendedPosition = nil
         durationValue = renderer.duration
         isPlaying = true
         stateSubject.send(.playing)
         publishStatus()
         startEndOfTrackTimer()
+        startMonitoring(device)
+    }
+    
+    /// The device for the next track: the configured one; otherwise the last track's
+    /// device while it is still there (unless the default output changed since);
+    /// otherwise the current default output.
+    private func outputDevice() throws -> AudioDevice {
+        if let configured = configuredDevice {
+            return configured
+        }
+        let manager = AudioDeviceManager()
+        let previous = device.flatMap { previous -> AudioDevice? in
+            guard DeviceMonitor.isAlive(previous.id) else { return nil }
+            return try? manager.device(withID: previous.id)
+        }
+        if !followDefaultOutput, let previous = previous {
+            return previous
+        }
+        if let defaultOutput = try? manager.defaultOutputDevice() {
+            return defaultOutput
+        }
+        if let previous = previous {
+            return previous
+        }
+        throw BitPerfectError.deviceNotFound
     }
     
     /// Retries at the next rate the policy allows below the one that failed (never a
@@ -351,6 +412,59 @@ public final class BitPerfectEngine {
         statusSubject.send(nil)
     }
     
+    // MARK: - Device changes
+    
+    private func startMonitoring(_ device: AudioDevice) {
+        deviceMonitor?.stop()
+        let deviceID = device.id
+        deviceMonitor = DeviceMonitor(
+            deviceID: deviceID,
+            channels: UInt32(max(device.channels, 1)),
+            queue: queue
+        ) { [weak self] event in
+            self?.handleDeviceEvent(event, deviceID: deviceID)
+        }
+    }
+    
+    private func handleDeviceEvent(_ event: DeviceMonitor.Event, deviceID: AudioDeviceID) {
+        // Ignore a notification queued before the monitor was stopped or replaced
+        guard deviceMonitor?.deviceID == deviceID, let renderer = audioUnitRenderer else { return }
+        
+        switch event {
+        case .disappeared:
+            outputDisconnected()
+        case .configurationChanged:
+            // The rate, exclusive access, volume or mute changed: keep the status true
+            renderer.refreshStatus()
+            publishStatus()
+        }
+    }
+    
+    /// The output went away mid-track. Nothing switches to another output on its own:
+    /// the engine pauses, keeps the position and reports the disconnection.
+    private func outputDisconnected() {
+        let name = device?.name ?? "output"
+        let position = audioUnitRenderer?.currentPosition ?? 0
+        Log.engine.error("Output disconnected: \(name)")
+        
+        tearDownRenderer()
+        isPlaying = false
+        device = nil
+        suspendedPosition = position
+        stateSubject.send(.paused)
+        statusSubject.send(nil)
+        errorSubject.send(.deviceDisconnected(name: name))
+    }
+    
+    private func defaultOutputChanged() {
+        if audioUnitRenderer == nil || !isExclusiveMode {
+            followDefaultOutput = true
+            Log.engine.info("Default output changed: the next track plays on it")
+        } else {
+            Log.engine.debug("Default output changed while \(device?.name ?? "the output") is held in exclusive mode; staying on it")
+        }
+    }
+    
     // MARK: - Helpers
     
     /// Publishes the renderer's status, with the fallback note when there is one.
@@ -370,6 +484,8 @@ public final class BitPerfectEngine {
     private func tearDownRenderer() {
         endOfTrackTimer?.cancel()
         endOfTrackTimer = nil
+        deviceMonitor?.stop()
+        deviceMonitor = nil
         audioUnitRenderer?.close()
         audioUnitRenderer = nil
     }
