@@ -49,8 +49,20 @@ public struct AudioDevice: Identifiable, Equatable, Hashable {
     }
     
     /// Returns true if the device can be used for bit-perfect playback.
+    ///
+    /// Built-in speakers and headphone outputs apply processing, and virtual or
+    /// aggregate devices (for example conferencing drivers) pass audio through other
+    /// software, so none of them can deliver the file's samples unchanged.
     public var isBitPerfectCapable: Bool {
-        isOutput && !supportedSampleRates.isEmpty && !supportedBitDepths.isEmpty
+        isOutput && !supportedSampleRates.isEmpty && !supportedBitDepths.isEmpty && !isBuiltIn && !isVirtual
+    }
+    
+    /// True for virtual and aggregate devices, which route audio through software.
+    public var isVirtual: Bool {
+        guard let transport = transportType else { return false }
+        return transport == kAudioDeviceTransportTypeVirtual
+            || transport == kAudioDeviceTransportTypeAggregate
+            || transport == kAudioDeviceTransportTypeAutoAggregate
     }
     
     /// Detects if this is a built-in Mac device (speakers/headphone jack).
