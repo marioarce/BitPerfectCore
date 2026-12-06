@@ -72,7 +72,8 @@ public final class AudioDeviceManager {
     
     /// Returns a device by its ID.
     public func device(withID id: AudioDeviceID) throws -> AudioDevice {
-        let defaultOutputID = try getDefaultOutputDeviceID()
+        // A device can be looked up even while the system has no default output
+        let defaultOutputID = try? getDefaultOutputDeviceID()
         return try createAudioDevice(from: id, isDefault: id == defaultOutputID)
     }
     
@@ -126,7 +127,8 @@ public final class AudioDeviceManager {
             &deviceID
         )
         
-        guard status == noErr else {
+        // noErr can still hand back kAudioObjectUnknown or a device that has gone away
+        guard status == noErr, isLiveDevice(deviceID) else {
             throw BitPerfectError.deviceNotFound
         }
         
@@ -152,11 +154,23 @@ public final class AudioDeviceManager {
             &deviceID
         )
         
-        guard status == noErr else {
+        // noErr can still hand back kAudioObjectUnknown or a device that has gone away
+        guard status == noErr, isLiveDevice(deviceID) else {
             throw BitPerfectError.deviceNotFound
         }
         
         return deviceID
+    }
+    
+    /// True when the ID names an audio object that exists right now.
+    private func isLiveDevice(_ deviceID: AudioDeviceID) -> Bool {
+        guard deviceID != AudioDeviceID(kAudioObjectUnknown) else { return false }
+        var propertyAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyDeviceUID,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: AudioConstants.propertyElementMain
+        )
+        return AudioObjectHasProperty(deviceID, &propertyAddress)
     }
     
     private func createAudioDevice(from deviceID: AudioDeviceID, isDefault: Bool) throws -> AudioDevice {
