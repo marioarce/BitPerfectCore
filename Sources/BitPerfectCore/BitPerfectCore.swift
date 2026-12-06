@@ -6,8 +6,8 @@
 ///
 /// # Key Components
 ///
-/// - ``BitPerfectEngine``: Single-track playback with automatic format matching and fallback.
-/// - ``GaplessEngine``: Playlist playback with seamless track transitions.
+/// - ``BitPerfectEngine``: Playback with automatic format matching and fallback, and
+///   gapless transitions to the next track when the formats match.
 /// - ``AudioRenderer``: Low-level IOProc-based renderer with buffer pooling.
 /// - ``AudioUnitRenderer``: AUHAL renderer using ExtAudioFile for true bit-perfect output.
 /// - ``AudioDeviceManager``: Device enumeration and capability detection.
