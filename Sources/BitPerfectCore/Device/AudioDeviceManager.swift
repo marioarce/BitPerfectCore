@@ -51,7 +51,9 @@ public final class AudioDeviceManager {
             throw BitPerfectError.operationFailed("Failed to get device list: \(status)")
         }
         
-        let defaultOutputID = try getDefaultOutputDeviceID()
+        // There may be no default output (no output at all, or another app holds the
+        // only one in exclusive mode): the devices are still listed, none as default.
+        let defaultOutputID = try? getDefaultOutputDeviceID()
         
         return deviceIDs.compactMap { deviceID in
             try? createAudioDevice(from: deviceID, isDefault: deviceID == defaultOutputID)
