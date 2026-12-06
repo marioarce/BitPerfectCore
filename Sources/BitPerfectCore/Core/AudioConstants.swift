@@ -1,4 +1,5 @@
 import Foundation
+import CoreAudio
 
 /// Centralized constants for BitPerfectCore.
 ///
@@ -86,6 +87,15 @@ public enum AudioConstants {
     /// If current playback position exceeds this value, "previous" restarts the current track
     /// instead of going to the previous track.
     public static let previousTrackRestartThreshold: TimeInterval = 3.0
+
+    // MARK: - CoreAudio
+
+    /// The main (master) element of a CoreAudio object property.
+    ///
+    /// The SDK's `kAudioObjectPropertyElementMain` is annotated as macOS 12+,
+    /// although its value has always been 0 (formerly `kAudioObjectPropertyElementMaster`).
+    /// Using this constant keeps the code independent of that annotation on macOS 10.15.
+    public static let propertyElementMain: AudioObjectPropertyElement = 0
 
     // MARK: - Bit Depth
 

@@ -19,7 +19,7 @@ public final class AudioDeviceManager {
         var propertyAddress = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyDevices,
             mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
+            mElement: AudioConstants.propertyElementMain
         )
         
         var dataSize: UInt32 = 0
@@ -87,7 +87,7 @@ public final class AudioDeviceManager {
         var propertyAddress = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyDefaultOutputDevice,
             mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
+            mElement: AudioConstants.propertyElementMain
         )
         
         var deviceID = device.id
@@ -111,7 +111,7 @@ public final class AudioDeviceManager {
         var propertyAddress = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyDefaultOutputDevice,
             mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
+            mElement: AudioConstants.propertyElementMain
         )
         
         var deviceID = AudioDeviceID()
@@ -137,7 +137,7 @@ public final class AudioDeviceManager {
         var propertyAddress = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyDefaultInputDevice,
             mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
+            mElement: AudioConstants.propertyElementMain
         )
         
         var deviceID = AudioDeviceID()
@@ -199,7 +199,7 @@ public final class AudioDeviceManager {
         var propertyAddress = AudioObjectPropertyAddress(
             mSelector: selector,
             mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
+            mElement: AudioConstants.propertyElementMain
         )
         
         var dataSize: UInt32 = 0
@@ -239,7 +239,7 @@ public final class AudioDeviceManager {
         var propertyAddress = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyAvailableNominalSampleRates,
             mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
+            mElement: AudioConstants.propertyElementMain
         )
         
         var dataSize: UInt32 = 0
@@ -296,14 +296,14 @@ public final class AudioDeviceManager {
         var propertyAddress = AudioObjectPropertyAddress(
             mSelector: kAudioStreamPropertyAvailablePhysicalFormats,
             mScope: kAudioDevicePropertyScopeOutput,
-            mElement: kAudioObjectPropertyElementMain
+            mElement: AudioConstants.propertyElementMain
         )
 
         // Get output stream IDs first
         var streamsAddress = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyStreams,
             mScope: kAudioDevicePropertyScopeOutput,
-            mElement: kAudioObjectPropertyElementMain
+            mElement: AudioConstants.propertyElementMain
         )
 
         var dataSize: UInt32 = 0
@@ -348,7 +348,7 @@ public final class AudioDeviceManager {
         var propertyAddress = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyStreamConfiguration,
             mScope: kAudioDevicePropertyScopeOutput,
-            mElement: kAudioObjectPropertyElementMain
+            mElement: AudioConstants.propertyElementMain
         )
         
         var dataSize: UInt32 = 0
@@ -402,7 +402,7 @@ public final class AudioDeviceManager {
         var propertyAddress = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyStreamConfiguration,
             mScope: scope,
-            mElement: kAudioObjectPropertyElementMain
+            mElement: AudioConstants.propertyElementMain
         )
         
         var dataSize: UInt32 = 0

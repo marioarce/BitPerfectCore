@@ -84,7 +84,7 @@ public struct AudioDevice: Identifiable, Equatable, Hashable {
         var propertyAddress = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyDataSource,
             mScope: kAudioDevicePropertyScopeOutput,
-            mElement: kAudioObjectPropertyElementMain
+            mElement: AudioConstants.propertyElementMain
         )
         
         var dataSource: UInt32 = 0
@@ -142,7 +142,7 @@ public struct AudioDevice: Identifiable, Equatable, Hashable {
         var propertyAddress = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyStreamFormat,
             mScope: kAudioDevicePropertyScopeOutput,
-            mElement: kAudioObjectPropertyElementMain
+            mElement: AudioConstants.propertyElementMain
         )
         
         var streamFormat = AudioStreamBasicDescription()
@@ -216,7 +216,7 @@ extension AudioDevice {
         var propertyAddress = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyModelUID,
             mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
+            mElement: AudioConstants.propertyElementMain
         )
         
         var cfString: CFString?
@@ -245,7 +245,7 @@ extension AudioDevice {
         var propertyAddress = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyTransportType,
             mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
+            mElement: AudioConstants.propertyElementMain
         )
         
         var transport: UInt32 = 0

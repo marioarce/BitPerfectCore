@@ -149,47 +149,23 @@ public final class AudioUnitRenderer {
         
         // CRITICAL: For compressed formats (FLAC, ALAC), we need the decompressed PCM format
         // For uncompressed formats (WAV, AIFF), we use the file format directly
-        var clientFormat: AudioStreamBasicDescription
-        
-        if fileASBD.mFormatID == kAudioFormatLinearPCM {
-            // Uncompressed PCM - use file format directly (TRUE bit-perfect)
-            clientFormat = fileASBD
+        let (selectedFormat, bitDepthSource) = ClientFormat.make(
+            fileFormat: fileASBD,
+            metadataBitDepth: metadata?.bitDepth
+        )
+        var clientFormat = selectedFormat
+
+        switch bitDepthSource {
+        case .fileFormat:
             Log.renderer.info("Uncompressed PCM - using native format (TRUE bit-perfect)")
-        } else {
-            // Compressed format (FLAC, ALAC) - get the decompressed PCM format
-            // This is still bit-perfect because we're getting the exact PCM data
-            
-            // Use metadata bit depth if available (most accurate for compressed formats)
-            let bitDepth: UInt32
-            if let metadataBitDepth = metadata?.bitDepth, metadataBitDepth > 0 {
-                bitDepth = UInt32(metadataBitDepth)
-                Log.renderer.debug("Using metadata bit depth: \(bitDepth)-bit")
-            } else if fileASBD.mBitsPerChannel > 0 {
-                bitDepth = fileASBD.mBitsPerChannel
-                Log.renderer.debug("Using file format bit depth: \(bitDepth)-bit")
-            } else {
-                // Fallback to 24-bit for compressed formats (safer than 16-bit)
-                bitDepth = AudioConstants.defaultCompressedFormatBitDepth
-                Log.renderer.warning("Bit depth unknown, defaulting to \(AudioConstants.defaultCompressedFormatBitDepth)-bit for compressed format")
-            }
-            
-            clientFormat = AudioStreamBasicDescription(
-                mSampleRate: fileASBD.mSampleRate,
-                mFormatID: kAudioFormatLinearPCM,
-                mFormatFlags: kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
-                mBytesPerPacket: 0,  // Will be updated based on actual format
-                mFramesPerPacket: 1,
-                mBytesPerFrame: 0,   // Will be updated based on actual format
-                mChannelsPerFrame: fileASBD.mChannelsPerFrame,
-                mBitsPerChannel: bitDepth,
-                mReserved: 0
-            )
-            
-            // Update bytes per frame and packet
-            let bytesPerSample = (clientFormat.mBitsPerChannel + 7) / 8
-            clientFormat.mBytesPerFrame = bytesPerSample * clientFormat.mChannelsPerFrame
-            clientFormat.mBytesPerPacket = clientFormat.mBytesPerFrame
-            
+        case .metadata:
+            Log.renderer.debug("Using metadata bit depth: \(clientFormat.mBitsPerChannel)-bit")
+        case .fileBitsPerChannel:
+            Log.renderer.debug("Using file format bit depth: \(clientFormat.mBitsPerChannel)-bit")
+        case .defaultForCompressed:
+            Log.renderer.warning("Bit depth unknown, defaulting to \(AudioConstants.defaultCompressedFormatBitDepth)-bit for compressed format")
+        }
+        if bitDepthSource != .fileFormat {
             Log.renderer.info("Compressed format - decompressing to PCM (TRUE bit-perfect)")
             Log.renderer.debug("Decompressed: \(clientFormat.mSampleRate)Hz, \(clientFormat.mBitsPerChannel)-bit, \(clientFormat.mChannelsPerFrame)ch")
         }
@@ -633,7 +609,7 @@ public final class AudioUnitRenderer {
         var propertyAddress = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyHogMode,
             mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
+            mElement: AudioConstants.propertyElementMain
         )
         
         var pid = pid_t(getpid())
@@ -660,7 +636,7 @@ public final class AudioUnitRenderer {
         var propertyAddress = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyStreamFormat,
             mScope: kAudioDevicePropertyScopeOutput,
-            mElement: kAudioObjectPropertyElementMain
+            mElement: AudioConstants.propertyElementMain
         )
         
         var actualFormat = AudioStreamBasicDescription()
@@ -697,7 +673,7 @@ public final class AudioUnitRenderer {
         var propertyAddress = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyHogMode,
             mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
+            mElement: AudioConstants.propertyElementMain
         )
         
         var pid = pid_t(-1)
