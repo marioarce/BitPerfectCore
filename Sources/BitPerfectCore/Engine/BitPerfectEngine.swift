@@ -33,8 +33,15 @@ public final class BitPerfectEngine {
     /// Why the current track runs at a fallback rate, if it does, so every status
     /// published for it says so.
     private var fallbackReason: String?
-    /// Where to start again when the output was given up mid-track (disconnected).
+    /// Where to start again when the output was given up mid-track (a long pause or a
+    /// disconnection).
     private var suspendedPosition: TimeInterval?
+    private var releaseWorkItem: DispatchWorkItem?
+    
+    /// How long a pause keeps the output, in exclusive mode, before releasing it so
+    /// other apps and system sounds can play. Resuming takes it back and continues
+    /// from the same position. Nil keeps it until the track is stopped or ends.
+    public var exclusiveReleaseDelay: TimeInterval? = AudioConstants.exclusiveReleaseDelay
     
     private let queue: DispatchQueue
     private let systemListeners: PropertyListeners
@@ -144,6 +151,7 @@ public final class BitPerfectEngine {
         audioUnitRenderer?.stop()
         isPlaying = false
         stateSubject.send(.paused)
+        scheduleOutputRelease()
     }
     
     /// Resumes playback. After the track has finished, plays it again from the start.
@@ -151,6 +159,7 @@ public final class BitPerfectEngine {
         guard !isPlaying else { return }
         
         if let renderer = audioUnitRenderer {
+            cancelOutputRelease()
             try renderer.start()
             isPlaying = true
             stateSubject.send(.playing)
@@ -412,6 +421,33 @@ public final class BitPerfectEngine {
         statusSubject.send(nil)
     }
     
+    // MARK: - Long pauses
+    
+    private func scheduleOutputRelease() {
+        cancelOutputRelease()
+        guard let delay = exclusiveReleaseDelay else { return }
+        let work = DispatchWorkItem { [weak self] in
+            self?.releaseOutputAfterPause()
+        }
+        releaseWorkItem = work
+        queue.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+    
+    private func cancelOutputRelease() {
+        releaseWorkItem?.cancel()
+        releaseWorkItem = nil
+    }
+    
+    /// Paused long enough: give the output back to the system, keep the position.
+    private func releaseOutputAfterPause() {
+        guard !isPlaying, let renderer = audioUnitRenderer else { return }
+        let position = renderer.currentPosition
+        tearDownRenderer()
+        suspendedPosition = position
+        statusSubject.send(nil)
+        Log.engine.info("Paused for \(Int(exclusiveReleaseDelay ?? 0))s: released the output so other apps can play")
+    }
+    
     // MARK: - Device changes
     
     private func startMonitoring(_ device: AudioDevice) {
@@ -482,6 +518,7 @@ public final class BitPerfectEngine {
     
     /// Stops the output and releases the device, the file and exclusive mode.
     private func tearDownRenderer() {
+        cancelOutputRelease()
         endOfTrackTimer?.cancel()
         endOfTrackTimer = nil
         deviceMonitor?.stop()
