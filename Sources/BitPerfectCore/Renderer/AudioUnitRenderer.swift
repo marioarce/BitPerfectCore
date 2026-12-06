@@ -431,7 +431,7 @@ public final class AudioUnitRenderer {
             throw BitPerfectError.operationFailed("Failed to initialize AudioUnit: \(status)")
         }
         
-        Log.renderer.info("AudioUnit initialized for TRUE bit-perfect playback")
+        Log.renderer.info("AudioUnit initialized")
     }
     
     /// Render callback - reads audio data directly from ExtAudioFile
@@ -720,7 +720,7 @@ public final class AudioUnitRenderer {
         }
         
         isRunning = true
-        Log.renderer.info("AudioUnit playback started (TRUE bit-perfect mode)")
+        Log.renderer.info("AudioUnit playback started: \(self.status?.summary ?? "status unknown")")
     }
     
     public func stop() {

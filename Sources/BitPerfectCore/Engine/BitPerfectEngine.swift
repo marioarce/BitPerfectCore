@@ -110,7 +110,7 @@ public final class BitPerfectEngine {
         }
         
         // Log device info (detailed logging happens in AudioUnitRenderer.initialize)
-        Log.engine.info("TRUE bit-perfect playback mode")
+        Log.engine.info("Preparing playback (the status is reported once the device is configured)")
         
         // Detect file sample rate
         let sampleRateManager = SampleRateManager()
