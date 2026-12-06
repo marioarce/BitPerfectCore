@@ -35,13 +35,18 @@ public struct PlaybackStatus: Equatable, Sendable {
         case builtInOutput
         /// The engine fell back to another configuration after an error.
         case fallback(reason: String)
+        /// The device's own volume control is below 100%. Some devices apply it digitally
+        /// to the samples, others in the analog stage; Core Audio does not say which.
+        case deviceVolume(percent: Int)
+        /// The device is muted.
+        case deviceMuted
 
         /// Whether this deviation means the samples reaching the output differ from the file.
         public var breaksBitPerfect: Bool {
             switch self {
             case .resampled, .bitDepthReduced, .sourceBitDepthUnknown, .sharedMode, .builtInOutput:
                 return true
-            case .bitDepthPadded, .fallback:
+            case .bitDepthPadded, .fallback, .deviceVolume, .deviceMuted:
                 return false
             }
         }
@@ -64,6 +69,10 @@ public struct PlaybackStatus: Equatable, Sendable {
                 return "built-in output applies processing"
             case let .fallback(reason):
                 return "fallback: \(reason)"
+            case let .deviceVolume(percent):
+                return "device volume at \(percent)%, may be applied digitally"
+            case .deviceMuted:
+                return "output muted"
             }
         }
     }
@@ -130,13 +139,17 @@ public struct PlaybackStatus: Equatable, Sendable {
     ///   - isExclusive: Whether hog mode is active.
     ///   - isBuiltInOutput: Whether the device is the Mac's built-in speakers or headphones.
     ///   - fallbackReason: Why the engine fell back, if it did.
+    ///   - deviceVolume: The device's volume scalar (0...1), if it has a volume control.
+    ///   - isMuted: Whether the device is muted.
     public static func evaluate(
         source: Format,
         stream: Format,
         device: Format,
         isExclusive: Bool,
         isBuiltInOutput: Bool,
-        fallbackReason: String? = nil
+        fallbackReason: String? = nil,
+        deviceVolume: Float? = nil,
+        isMuted: Bool = false
     ) -> PlaybackStatus {
         var deviations: [Deviation] = []
 
@@ -171,6 +184,11 @@ public struct PlaybackStatus: Equatable, Sendable {
         }
         if let reason = fallbackReason {
             deviations.append(.fallback(reason: reason))
+        }
+        if isMuted {
+            deviations.append(.deviceMuted)
+        } else if let volume = deviceVolume, volume < 0.995 {
+            deviations.append(.deviceVolume(percent: Int((max(volume, 0) * 100).rounded())))
         }
 
         return PlaybackStatus(

@@ -139,4 +139,35 @@ final class PlaybackStatusTests: XCTestCase {
 
         XCTAssertNil(PlaybackStatus.sourceBitDepth(of: aac))
     }
+
+    // MARK: - Device volume
+
+    func testDeviceVolumeBelowFullIsANote() {
+        let status = PlaybackStatus.evaluate(
+            source: format(44_100, 16), stream: format(44_100, 16), device: format(44_100, 16),
+            isExclusive: true, isBuiltInOutput: false, deviceVolume: 0.8
+        )
+
+        XCTAssertTrue(status.isBitPerfect)
+        XCTAssertEqual(status.deviations, [.deviceVolume(percent: 80)])
+        XCTAssertEqual(status.notes, ["device volume at 80%, may be applied digitally"])
+    }
+
+    func testFullDeviceVolumeAddsNothing() {
+        let status = PlaybackStatus.evaluate(
+            source: format(44_100, 16), stream: format(44_100, 16), device: format(44_100, 16),
+            isExclusive: true, isBuiltInOutput: false, deviceVolume: 1.0
+        )
+
+        XCTAssertEqual(status.deviations, [])
+    }
+
+    func testMutedOutputIsReported() {
+        let status = PlaybackStatus.evaluate(
+            source: format(44_100, 16), stream: format(44_100, 16), device: format(44_100, 16),
+            isExclusive: true, isBuiltInOutput: false, deviceVolume: 0.5, isMuted: true
+        )
+
+        XCTAssertEqual(status.deviations, [.deviceMuted])
+    }
 }
