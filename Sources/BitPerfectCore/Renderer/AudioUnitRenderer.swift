@@ -2,30 +2,45 @@ import Foundation
 import CoreAudio
 import AudioToolbox
 import AVFoundation
+import CBitPerfectAtomics
+
+/// What the render callback needs, in plain memory, so the real-time thread touches
+/// no Swift object (no retain, release, lock or allocation).
+struct RenderContext {
+    /// `bp_ring_buffer *` filled by the `StreamDecoder`.
+    let ring: OpaquePointer
+    /// `bp_atomic_int64 *`: client frames handed to the output so far.
+    let framesPlayed: OpaquePointer
+    /// `bp_atomic_int64 *`: callbacks that found the buffer short before the end.
+    let underruns: OpaquePointer
+    /// `bp_atomic_int64 *`: 1 once the decoder reached the end of the file.
+    let endOfStream: OpaquePointer
+    let bytesPerFrame: UInt32
+}
 
 /// AudioUnit-based renderer for TRUE bit-perfect audio playback.
 ///
-/// This renderer uses AudioUnit HAL (AUHAL) with direct ExtAudioFileRead to achieve
-/// bit-perfect playback without format conversion. Key design principles:
+/// The file is read with `ExtAudioFile` in the client format chosen by `ClientFormat`
+/// (no AVAudioFile, so no forced float conversion), and the AUHAL output unit runs in
+/// exclusive (hog) mode when asked.
 ///
-/// 1. **No AVAudioFile** - Uses ExtAudioFileRead directly to avoid forced 32-bit float conversion
-/// 2. **Native format** - Configures AudioUnit with file's native format (16-bit, 24-bit, etc.)
-/// 3. **Exclusive mode** - Uses hog mode to prevent system mixing
-/// 4. **Zero conversion** - Audio data flows from file to hardware unchanged
+/// Real-time safety: a `StreamDecoder` thread decodes the file into a lock-free ring
+/// buffer, and the render callback only copies from that buffer. No disk access,
+/// decoding, lock or allocation happens on the audio thread.
 ///
-/// This is the TRUE bit-perfect approach for audiophile playback.
+/// Threading: `initialize`, `start`, `stop`, `seek` and the properties are called from
+/// one control thread (the engine's). `currentPosition` may be read from any thread.
 public final class AudioUnitRenderer {
     
-    // Device capability cache for persistent learning (legacy - will be migrated to DeviceProfileManager)
-    internal static var deviceLimitations: [String: Double] = [:]
-    
-    // MARK: - Constants for Silence Detection (CURRENTLY DISABLED)
-    // These constants are preserved for future re-enablement of silence detection
-    // once proper S/PDIF device capability detection is implemented
-    private static let INITIAL_BUFFER_GRACE_PERIOD = AudioConstants.silenceDetectionGracePeriod
-    private static let SILENT_BUFFER_FAILURE_THRESHOLD = AudioConstants.silentBufferFailureThreshold
-    private static let RMS_SILENCE_THRESHOLD: Float = AudioConstants.rmsSilenceThreshold
-    private static let PCM_24BIT_MAX_VALUE: Float = AudioConstants.pcm24BitMaxValue
+    // Device capability cache for this session (legacy, to be migrated to DeviceProfileManager).
+    // Read and written from control threads only, under the lock.
+    private static let deviceLimitationsLock = NSLock()
+    private static var deviceLimitationsStorage: [String: Double] = [:]
+    internal static var deviceLimitations: [String: Double] {
+        deviceLimitationsLock.lock()
+        defer { deviceLimitationsLock.unlock() }
+        return deviceLimitationsStorage
+    }
     
     private var audioUnit: AudioUnit?
     private var device: AudioDevice?
@@ -36,18 +51,23 @@ public final class AudioUnitRenderer {
     private var sourceSampleRate: Double = 0
     private var isRunning = false
     private var exclusiveMode = false
-    private var currentFrame: Int64 = 0
     private var totalFrames: Int64 = 0
-    private let positionLock = NSLock()
-    private var isFirstRenderCallback = true
-    private var renderCallbackCount = 0
-    private var consecutiveSilentBuffers = 0
-    private var playbackFailureDetected = false
     private var fileURL: URL?
     private var metadata: AudioMetadata?
     private var useExclusiveMode: Bool = true
     
-    // Callback for playback failure detection (thread-safe)
+    // Playback pipeline: decoder thread → ring buffer → render callback
+    private var ring: RingBuffer?
+    private var decoder: StreamDecoder?
+    private var renderContext: UnsafeMutablePointer<RenderContext>?
+    private let framesPlayed = AtomicInt64(0)
+    private let underruns = AtomicInt64(0)
+    private let endOfStream = AtomicInt64(0)
+    
+    /// Called when playback is found to fail at the configured format, with a reason and
+    /// the position to resume from. Nothing calls it at the moment: silence detection on
+    /// the render thread could not tell a rejected S/PDIF rate from real silence (Core
+    /// Audio cannot query what the far end of an S/PDIF link accepts), so it was removed.
     public var onPlaybackFailure: ((String, Double) -> Void)?
     
     /// What is actually being played compared with the file, set by `initialize`.
@@ -59,9 +79,18 @@ public final class AudioUnitRenderer {
     }
     
     public var currentPosition: TimeInterval {
-        positionLock.lock()
-        defer { positionLock.unlock() }
-        return Double(currentFrame) / fileFormat.mSampleRate
+        Double(framesPlayed.value) / fileFormat.mSampleRate
+    }
+    
+    /// True once every frame of the file has been handed to the output.
+    public var hasReachedEnd: Bool {
+        endOfStream.value == 1 && (ring?.readable ?? 0) == 0
+    }
+    
+    /// How many times the output asked for audio before the decoder had it ready
+    /// (each one is an audible dropout).
+    public var underrunCount: Int64 {
+        underruns.value
     }
     
     public var duration: TimeInterval {
@@ -96,15 +125,30 @@ public final class AudioUnitRenderer {
     ///   - metadata: Optional audio metadata with accurate bit depth information
     ///   - useExclusiveMode: Whether to use exclusive mode
     ///   - targetSampleRate: Optional target sample rate for downsampling. If nil, uses file's native rate.
+    ///
+    /// Calling it again (for example to retry at another rate) first releases everything
+    /// the previous call set up, and a failed call releases what it had set up.
     public func initialize(device: AudioDevice, fileURL: URL, metadata: AudioMetadata? = nil, useExclusiveMode: Bool = true, targetSampleRate: Double? = nil) throws {
+        cleanup()
+        do {
+            try configure(
+                device: device,
+                fileURL: fileURL,
+                metadata: metadata,
+                useExclusiveMode: useExclusiveMode,
+                targetSampleRate: targetSampleRate
+            )
+        } catch {
+            cleanup()
+            throw error
+        }
+    }
+    
+    private func configure(device: AudioDevice, fileURL: URL, metadata: AudioMetadata?, useExclusiveMode: Bool, targetSampleRate: Double?) throws {
         self.device = device
         self.fileURL = fileURL
         self.metadata = metadata
         self.useExclusiveMode = useExclusiveMode
-        self.isFirstRenderCallback = true  // Reset for new file
-        self.renderCallbackCount = 0  // Reset callback counter
-        self.consecutiveSilentBuffers = 0  // Reset silence counter
-        self.playbackFailureDetected = false  // Reset failure flag
         self.status = nil
         
         // Log device information
@@ -251,7 +295,6 @@ public final class AudioUnitRenderer {
         }
         
         self.totalFrames = frameLength
-        self.currentFrame = 0
         
         Log.renderer.info("File length: \(frameLength) frames (\(Double(frameLength) / clientFormat.mSampleRate) seconds)")
         
@@ -320,6 +363,9 @@ public final class AudioUnitRenderer {
         
         // Update fileFormat to match the actual format we're using
         self.fileFormat = clientFormat
+        
+        // The decoder thread and ring buffer the render callback reads from
+        try preparePipeline(file: file, format: clientFormat)
         
         // Enable exclusive mode for bit-perfect playback
         if useExclusiveMode {
@@ -473,18 +519,12 @@ public final class AudioUnitRenderer {
         }
         
         // Set render callback
+        guard let renderContext = renderContext else {
+            throw BitPerfectError.operationFailed("Playback buffer not prepared")
+        }
         var callbackStruct = AURenderCallbackStruct(
-            inputProc: { (inRefCon, ioActionFlags, inTimeStamp, inBusNumber, inNumberFrames, ioData) -> OSStatus in
-                let renderer = Unmanaged<AudioUnitRenderer>.fromOpaque(inRefCon).takeUnretainedValue()
-                return renderer.renderCallback(
-                    ioActionFlags: ioActionFlags,
-                    inTimeStamp: inTimeStamp,
-                    inBusNumber: inBusNumber,
-                    inNumberFrames: inNumberFrames,
-                    ioData: ioData
-                )
-            },
-            inputProcRefCon: Unmanaged.passUnretained(self).toOpaque()
+            inputProc: Self.renderProc,
+            inputProcRefCon: UnsafeMutableRawPointer(renderContext)
         )
         
         status = AudioUnitSetProperty(
@@ -508,189 +548,66 @@ public final class AudioUnitRenderer {
         Log.renderer.info("AudioUnit initialized")
     }
     
-    /// Render callback - reads audio data directly from ExtAudioFile
-    private func renderCallback(
-        ioActionFlags: UnsafeMutablePointer<AudioUnitRenderActionFlags>,
-        inTimeStamp: UnsafePointer<AudioTimeStamp>,
-        inBusNumber: UInt32,
-        inNumberFrames: UInt32,
-        ioData: UnsafeMutablePointer<AudioBufferList>?
-    ) -> OSStatus {
-        guard let ioData = ioData, let file = extAudioFile else {
-            return noErr
+    /// Prepares the ring buffer, the decoder and the render context for a file whose
+    /// client format is already set.
+    private func preparePipeline(file: ExtAudioFileRef, format: AudioStreamBasicDescription) throws {
+        let bytesPerFrame = Int(format.mBytesPerFrame)
+        let frames = max(Int(format.mSampleRate * AudioConstants.decodeAheadSeconds), StreamDecoder.chunkFrames)
+        guard bytesPerFrame > 0, let ring = RingBuffer(capacity: frames * bytesPerFrame) else {
+            throw BitPerfectError.operationFailed("Could not allocate the playback buffer")
         }
         
-        let bufferList = UnsafeMutableAudioBufferListPointer(ioData)
+        framesPlayed.value = 0
+        underruns.value = 0
+        endOfStream.value = 0
         
+        let context = UnsafeMutablePointer<RenderContext>.allocate(capacity: 1)
+        context.initialize(to: RenderContext(
+            ring: ring.handle,
+            framesPlayed: framesPlayed.handle,
+            underruns: underruns.handle,
+            endOfStream: endOfStream.handle,
+            bytesPerFrame: UInt32(bytesPerFrame)
+        ))
         
-        renderCallbackCount += 1  // Always increment
+        self.ring = ring
+        self.renderContext = context
+        self.decoder = StreamDecoder(file: file, format: format, ring: ring, endOfStream: endOfStream)
+        Log.renderer.debug("Playback buffer: \(frames) frames (\(AudioConstants.decodeAheadSeconds)s)")
+    }
+    
+    /// The render callback. It runs on the real-time audio thread, so it only copies
+    /// from the ring buffer and updates C atomics: no Swift object, lock, allocation,
+    /// disk access or logging.
+    private static let renderProc: AURenderCallback = { inRefCon, ioActionFlags, _, _, inNumberFrames, ioData in
+        let context = inRefCon.assumingMemoryBound(to: RenderContext.self).pointee
+        guard let ioData = ioData else { return noErr }
+        let buffers = UnsafeMutableAudioBufferListPointer(ioData)
+        guard buffers.count > 0, let destination = buffers[0].mData else { return noErr }
         
-        // Read audio data directly from file in native format (bit-perfect)
-        var frameCount = inNumberFrames
-        let status = ExtAudioFileRead(file, &frameCount, ioData)
+        let bytesPerFrame = Int(context.bytesPerFrame)
+        let wanted = min(Int(inNumberFrames) * bytesPerFrame, Int(buffers[0].mDataByteSize))
+        let copied = bp_ring_buffer_read(context.ring, destination, wanted)
         
-        if status != noErr {
-            // Fill with silence on error
-            for i in 0..<bufferList.count {
-                if let data = bufferList[i].mData {
-                    memset(data, 0, Int(bufferList[i].mDataByteSize))
-                }
+        if copied < wanted {
+            // Short: silence for the rest. Before the end of the file this is a dropout.
+            memset(destination + copied, 0, wanted - copied)
+            if bp_atomic_int64_load(context.endOfStream) == 0 {
+                bp_atomic_int64_add(context.underruns, 1)
             }
-            return noErr
-        }
-        
-        
-        // ============================================================================
-        // TEMPORARILY DISABLED: RMS-based silence detection
-        // ============================================================================
-        //
-        // REASON FOR DISABLING:
-        // This RMS-based silence detection correctly identifies valid audio data from
-        // the file, but it CANNOT detect when the output device (especially S/PDIF/Toslink)
-        // is rejecting the sample rate and outputting silence to the speakers.
-        //
-        // THE CORE ISSUE:
-        // - S/PDIF devices report transmitter capabilities (e.g., 96kHz support)
-        // - But the actual sink device (soundbar/DAC) may only support lower rates (e.g., 48kHz)
-        // - Core Audio has NO bidirectional capability exchange for S/PDIF
-        // - The audio file data is processed correctly, so RMS detects "real audio"
-        // - But the soundbar rejects 96kHz and outputs silence - which we cannot detect here
-        //
-        // PROPER SOLUTION (to be implemented):
-        // 1. Attempt to set device sample rate
-        // 2. Query back the ACTUAL running sample rate after a brief delay
-        // 3. If mismatch detected (requested != actual), trigger immediate fallback
-        // 4. Cache device capabilities for future playback (persistent learning)
-        // 5. Use device UID to uniquely identify S/PDIF vs built-in vs USB devices
-        //
-        // REFERENCE:
-        // See: https://share.google/aimode/FzIOcExF4Tat14gNK
-        // Core Audio S/PDIF limitation: Cannot query sink capabilities, only transmitter
-        //
-        // This detection will be re-enabled once we implement proper S/PDIF capability
-        // detection that queries the actual running sample rate after setting it.
-        // ============================================================================
-        /*
-        // Check if buffer contains actual audio data using RMS energy threshold
-        // This detects real audio vs silent garbage/noise from unsupported formats
-        var hasNonZeroData = false
-        for i in 0..<bufferList.count {
-            if let data = bufferList[i].mData {
-                let sampleCount: Int
-                var sumOfSquares: Float = 0.0
-                
-                // Check format flags to determine if data is Float32 or Integer
-                let isFloat = (fileFormat.mFormatFlags & kAudioFormatFlagIsFloat) != 0
-                
-                if isFloat {
-                    // Data is Float32
-                    let samples = data.assumingMemoryBound(to: Float32.self)
-                    sampleCount = Int(bufferList[i].mDataByteSize) / MemoryLayout<Float32>.size
-                    
-                    for j in 0..<sampleCount {
-                        let sample = samples[j]
-                        sumOfSquares += sample * sample
-                    }
-                } else {
-                    // Data is Integer (Int32, Int16, etc.) - normalize to Float32 range
-                    let bytesPerSample = Int(fileFormat.mBitsPerChannel / 8)
-                    sampleCount = Int(bufferList[i].mDataByteSize) / bytesPerSample
-                    
-                    if fileFormat.mBitsPerChannel == 32 {
-                        // 32-bit integer
-                        let samples = data.assumingMemoryBound(to: Int32.self)
-                        for j in 0..<sampleCount {
-                            let normalized = Float(samples[j]) / Float(Int32.max)
-                            sumOfSquares += normalized * normalized
-                        }
-                    } else if fileFormat.mBitsPerChannel == 24 {
-                        // 24-bit integer (stored in 32-bit container)
-                        let samples = data.assumingMemoryBound(to: Int32.self)
-                        for j in 0..<sampleCount {
-                            let normalized = Float(samples[j]) / Self.PCM_24BIT_MAX_VALUE
-                            sumOfSquares += normalized * normalized
-                        }
-                    } else if fileFormat.mBitsPerChannel == 16 {
-                        // 16-bit integer
-                        let samples = data.assumingMemoryBound(to: Int16.self)
-                        for j in 0..<sampleCount {
-                            let normalized = Float(samples[j]) / Float(Int16.max)
-                            sumOfSquares += normalized * normalized
-                        }
-                    }
-                }
-                
-                let rms = sqrt(sumOfSquares / Float(sampleCount))
-                
-                // Threshold: -60dB - anything above is considered real audio
-                // This catches actual audio while rejecting DC offset, noise, or silent garbage
-                if rms > Self.RMS_SILENCE_THRESHOLD {
-                    hasNonZeroData = true
-                    break
-                }
+            if copied == 0 {
+                ioActionFlags.pointee.insert(.unitRenderAction_OutputIsSilence)
             }
         }
         
-        // Track consecutive silent buffers to detect playback failures
-        // IMPORTANT: Skip first buffers to allow normal audio pipeline initialization
-        if hasNonZeroData {
-            consecutiveSilentBuffers = 0
-        } else {
-            // Only start counting after initial buffering period
-            if renderCallbackCount > Self.INITIAL_BUFFER_GRACE_PERIOD {
-                consecutiveSilentBuffers += 1
-                
-                print("   Buffer has audio data? = NO ❌ (silence). Count: \(consecutiveSilentBuffers) (callback #\(renderCallbackCount)) (playbackFailureDetected? =\(playbackFailureDetected))")
-            } else {
-                // During initial buffering period - don't count as failure
-                print("   Buffer has audio data? = NO ❌ (silence - initial buffering). renderCallbackCount=\(renderCallbackCount) (callback #\(renderCallbackCount)) (playbackFailureDetected? =\(playbackFailureDetected))")
-            }
-            
-            // CRITICAL: Detect playback failure after threshold consecutive silent buffers
-            // Only check after initial buffering period
-            if consecutiveSilentBuffers >= Self.SILENT_BUFFER_FAILURE_THRESHOLD && !playbackFailureDetected && renderCallbackCount > Self.INITIAL_BUFFER_GRACE_PERIOD {
-                playbackFailureDetected = true
-                print("")
-                print("❌❌❌ PLAYBACK FAILURE DETECTED ❌❌❌")
-                print("   ExtAudioFileRead returns data but buffers are silent")
-                print("   This indicates a device format mismatch or unsupported format")
-                print("   Device may not actually support the configured sample rate")
-                print("   Triggering automatic fallback...")
-                print("")
-                
-                // Trigger automatic retry (thread-safe callback to main thread)
-                let currentPos = Double(currentFrame) / fileFormat.mSampleRate
-                DispatchQueue.main.async { [weak self] in
-                    guard let self = self else { return }
-                    self.onPlaybackFailure?("Device rejected format", currentPos)
-                }
-            }
-        }
-        */
-        
-        // Update playback position
-        positionLock.lock()
-        currentFrame += Int64(frameCount)
-        positionLock.unlock()
-        
-        // If we read fewer frames than requested, we've reached the end
-        if frameCount < inNumberFrames {
-            // Fill remaining with silence
-            let bufferList = UnsafeMutableAudioBufferListPointer(ioData)
-            let bytesPerFrame = fileFormat.mBytesPerFrame
-            let bytesRead = frameCount * bytesPerFrame
-            let totalBytes = inNumberFrames * bytesPerFrame
-            
-            for i in 0..<bufferList.count {
-                if let data = bufferList[i].mData {
-                    let remainingBytes = Int(totalBytes - bytesRead)
-                    if remainingBytes > 0 {
-                        memset(data.advanced(by: Int(bytesRead)), 0, remainingBytes)
-                    }
-                }
+        // The client format is interleaved, so there is one buffer; silence any other.
+        for index in 1..<buffers.count {
+            if let data = buffers[index].mData {
+                memset(data, 0, Int(buffers[index].mDataByteSize))
             }
         }
         
+        bp_atomic_int64_add(context.framesPlayed, Int64(copied / bytesPerFrame))
         return noErr
     }
     
@@ -756,7 +673,9 @@ public final class AudioUnitRenderer {
     /// Store device limitation in cache for persistent learning
     public func cacheDeviceLimitation(maxSampleRate: Double) {
         guard let device = device else { return }
-        Self.deviceLimitations[device.uid] = maxSampleRate
+        Self.deviceLimitationsLock.lock()
+        Self.deviceLimitationsStorage[device.uid] = maxSampleRate
+        Self.deviceLimitationsLock.unlock()
         Log.renderer.info("Cached device limitation: \(device.name) max \(maxSampleRate)Hz")
     }
     
@@ -788,6 +707,12 @@ public final class AudioUnitRenderer {
             throw BitPerfectError.operationFailed("AudioUnit not initialized")
         }
         
+        // Have audio ready before the first callback, then keep decoding ahead
+        if let decoder = decoder, !decoder.isRunning {
+            decoder.prefill()
+            decoder.start()
+        }
+        
         let status = AudioOutputUnitStart(audioUnit)
         guard status == noErr else {
             throw BitPerfectError.operationFailed("Failed to start AudioUnit: \(status)")
@@ -802,18 +727,35 @@ public final class AudioUnitRenderer {
         
         AudioOutputUnitStop(audioUnit)
         isRunning = false
-        Log.renderer.info("AudioUnit playback stopped")
+        let dropouts = underruns.value
+        if dropouts > 0 {
+            Log.renderer.warning("AudioUnit playback stopped after \(dropouts) buffer underrun(s)")
+        } else {
+            Log.renderer.info("AudioUnit playback stopped")
+        }
     }
     
+    /// Releases everything `initialize` set up. Safe to call more than once.
     private func cleanup() {
         stop()
-        disableExclusiveMode()
         
+        // Dispose the output unit first, so the render callback can no longer run
         if let audioUnit = audioUnit {
             AudioUnitUninitialize(audioUnit)
             AudioComponentInstanceDispose(audioUnit)
             self.audioUnit = nil
         }
+        
+        decoder?.stop()
+        decoder = nil
+        if let context = renderContext {
+            context.deinitialize(count: 1)
+            context.deallocate()
+            renderContext = nil
+        }
+        ring = nil
+        
+        disableExclusiveMode()
         
         if let file = extAudioFile {
             ExtAudioFileDispose(file)
@@ -833,7 +775,7 @@ public final class AudioUnitRenderer {
         // Clamp to valid range
         let clampedFrame = max(0, min(targetFrame, totalFrames))
         
-        // ExtAudioFileSeek takes a position in the file's own frames, while currentFrame
+        // ExtAudioFileSeek takes a position in the file's own frames, while the position
         // and totalFrames count client (playback) frames, which differ when resampling.
         let fileFrame: Int64
         if sourceSampleRate > 0, !RatePolicy.ratesMatch(sourceSampleRate, fileFormat.mSampleRate) {
@@ -842,16 +784,26 @@ public final class AudioUnitRenderer {
             fileFrame = clampedFrame
         }
         
-        // Seek in the file
+        // Pause output and decoding, move the file, drop what was decoded ahead, then
+        // resume. Seeking is a user action, so the short gap is expected.
+        let wasRunning = isRunning
+        stop()
+        decoder?.stop()
+        
         let status = ExtAudioFileSeek(file, fileFrame)
         guard status == noErr else {
+            // The file did not move: keep playing from where it was
+            if wasRunning { try? start() }
             throw BitPerfectError.operationFailed("Failed to seek: \(status)")
         }
         
-        // Update position
-        positionLock.lock()
-        currentFrame = clampedFrame
-        positionLock.unlock()
+        ring?.reset()
+        endOfStream.value = 0
+        framesPlayed.value = clampedFrame
+        
+        if wasRunning {
+            try start()
+        }
         
         Log.renderer.debug("Seeked to \(time)s (frame \(clampedFrame))")
     }
