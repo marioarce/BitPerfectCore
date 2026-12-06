@@ -40,7 +40,7 @@ public struct AudioDevice: Identifiable, Equatable, Hashable {
     
     /// Returns true if the device supports the specified sample rate.
     public func supports(sampleRate: Double) -> Bool {
-        supportedSampleRates.contains(sampleRate)
+        supportedSampleRates.contains { abs($0 - sampleRate) < AudioConstants.sampleRateComparisonTolerance }
     }
     
     /// Returns true if the device supports the specified bit depth.
