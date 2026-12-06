@@ -153,7 +153,8 @@ public final class BitPerfectEngine {
         // Create AudioUnitRenderer for TRUE bit-perfect playback
         let renderer = AudioUnitRenderer()
         
-        // Setup playback failure callback for automatic 48kHz fallback
+        // Setup playback failure callback: retry at the next rate the policy allows below
+        // the one that failed (never a hard-coded rate), and report it as a fallback.
         renderer.onPlaybackFailure = { [weak self] reason, currentPosition in
             guard let self = self else { return }
             Log.engine.info("Automatic retry triggered: \(reason)")
@@ -162,30 +163,40 @@ public final class BitPerfectEngine {
             // Stop current playback
             renderer.stop()
             
-            // Reinitialize with 48kHz fallback
+            let failedRate = self.playbackSampleRateValue
+            guard let retryRate = RatePolicy.targetRate(
+                fileRate: self.originalSampleRateValue,
+                supportedRates: device.supportedSampleRates.filter { $0 < failedRate }
+            ) else {
+                Log.engine.error("Automatic retry impossible: the device reports no rate below \(failedRate)Hz")
+                self.stop()
+                return
+            }
+            
             do {
-                Log.engine.info("Retrying with 48kHz fallback...")
+                Log.engine.info("Retrying at \(retryRate)Hz...")
                 try renderer.initialize(
                     device: device,
                     fileURL: url,
                     metadata: self.currentMetadata,
                     useExclusiveMode: useExclusiveMode,
-                    targetSampleRate: AudioConstants.spdifFallbackSampleRate
+                    targetSampleRate: retryRate
                 )
                 
                 // Resume from same position
                 try renderer.seek(to: currentPosition)
                 try renderer.start()
                 
-                // Cache the limitation for future playback (persistent learning)
-                renderer.cacheDeviceLimitation(maxSampleRate: AudioConstants.spdifFallbackSampleRate)
+                // Remember the limit for this session
+                renderer.cacheDeviceLimitation(maxSampleRate: retryRate)
                 
                 // Update playback sample rate
-                self.playbackSampleRateValue = AudioConstants.spdifFallbackSampleRate
-                self.statusSubject.send(renderer.status?.addingFallback(reason: "playback failed (\(reason)), retried at 48 kHz"))
+                self.playbackSampleRateValue = retryRate
+                self.statusSubject.send(renderer.status?.addingFallback(
+                    reason: "playback failed at \(PlaybackStatus.formatRate(failedRate)) (\(reason)), retried at \(PlaybackStatus.formatRate(retryRate))"
+                ))
                 
-                Log.engine.info("Automatic retry successful - playing at 48kHz")
-                Log.engine.debug("Future playback on this device will use 48kHz directly")
+                Log.engine.info("Automatic retry successful - playing at \(retryRate)Hz")
                 
             } catch {
                 Log.engine.error("Automatic retry failed: \(error.localizedDescription)")
@@ -221,9 +232,16 @@ public final class BitPerfectEngine {
                 let supportedRates = device.supportedSampleRates.sorted(by: >)
                 Log.engine.debug("Device supported rates: \(supportedRates.map { "\($0)Hz" }.joined(separator: ", "))")
                 
-                // Find next lower rate than what we requested
-                // If no lower rate available, use 48kHz as last resort
-                let fallbackRate = supportedRates.first { $0 < requested } ?? AudioConstants.spdifFallbackSampleRate
+                // Retry at the rate the policy allows below the rejected one. There is no
+                // hard-coded last resort: if nothing lower exists, report the error.
+                guard let fallbackRate = RatePolicy.targetRate(
+                    fileRate: self.originalSampleRateValue,
+                    supportedRates: supportedRates.filter { $0 < requested }
+                ) else {
+                    Log.engine.error("No rate below \(requested)Hz to fall back to")
+                    completion?(error)
+                    return
+                }
                 
                 Log.engine.info("Retrying with \(fallbackRate)Hz fallback...")
                 
