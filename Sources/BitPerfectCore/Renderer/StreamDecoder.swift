@@ -107,14 +107,12 @@ final class StreamDecoder: @unchecked Sendable {
             guard roomFrames > 0 else { break }
 
             var frames = UInt32(min(roomFrames, Self.chunkFrames))
-            var bufferList = AudioBufferList(
-                mNumberBuffers: 1,
-                mBuffers: AudioBuffer(
-                    mNumberChannels: channels,
-                    mDataByteSize: frames * UInt32(bytesPerFrame),
-                    mData: scratch
-                )
-            )
+            // Filled field by field: this module has its own type named AudioBuffer
+            var bufferList = AudioBufferList()
+            bufferList.mNumberBuffers = 1
+            bufferList.mBuffers.mNumberChannels = channels
+            bufferList.mBuffers.mDataByteSize = frames * UInt32(bytesPerFrame)
+            bufferList.mBuffers.mData = scratch
             let status = ExtAudioFileRead(file, &frames, &bufferList)
             if status != noErr {
                 readError = status
