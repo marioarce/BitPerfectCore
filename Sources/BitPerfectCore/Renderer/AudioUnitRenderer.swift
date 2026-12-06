@@ -633,7 +633,7 @@ public final class AudioUnitRenderer {
         var propertyAddress = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyHogMode,
             mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
+            mElement: AudioConstants.propertyElementMain
         )
         
         var pid = pid_t(getpid())
@@ -660,7 +660,7 @@ public final class AudioUnitRenderer {
         var propertyAddress = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyStreamFormat,
             mScope: kAudioDevicePropertyScopeOutput,
-            mElement: kAudioObjectPropertyElementMain
+            mElement: AudioConstants.propertyElementMain
         )
         
         var actualFormat = AudioStreamBasicDescription()
@@ -697,7 +697,7 @@ public final class AudioUnitRenderer {
         var propertyAddress = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyHogMode,
             mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
+            mElement: AudioConstants.propertyElementMain
         )
         
         var pid = pid_t(-1)

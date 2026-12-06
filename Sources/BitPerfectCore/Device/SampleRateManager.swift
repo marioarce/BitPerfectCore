@@ -90,7 +90,7 @@ public final class SampleRateManager {
         var propertyAddress = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyNominalSampleRate,
             mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
+            mElement: AudioConstants.propertyElementMain
         )
         
         var sampleRate: Double = 0
@@ -117,7 +117,7 @@ public final class SampleRateManager {
         var propertyAddress = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyAvailableNominalSampleRates,
             mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
+            mElement: AudioConstants.propertyElementMain
         )
         
         var dataSize: UInt32 = 0
@@ -172,7 +172,7 @@ public final class SampleRateManager {
         var propertyAddress = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyNominalSampleRate,
             mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
+            mElement: AudioConstants.propertyElementMain
         )
         
         var rate = sampleRate
@@ -199,7 +199,7 @@ public final class SampleRateManager {
         var propertyAddress = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyStreamFormat,
             mScope: kAudioDevicePropertyScopeOutput,
-            mElement: kAudioObjectPropertyElementMain
+            mElement: AudioConstants.propertyElementMain
         )
         
         var actualFormat = AudioStreamBasicDescription()
@@ -229,7 +229,7 @@ public final class SampleRateManager {
         var propertyAddress = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyStreamFormat,
             mScope: kAudioDevicePropertyScopeOutput,
-            mElement: kAudioObjectPropertyElementMain
+            mElement: AudioConstants.propertyElementMain
         )
         
         var deviceFormat = format
