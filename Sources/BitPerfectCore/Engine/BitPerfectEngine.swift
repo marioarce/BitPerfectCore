@@ -325,10 +325,11 @@ public final class BitPerfectEngine {
             throw BitPerfectError.unsupportedFormat
         }
         
-        // Get metadata
+        // Get metadata. Without it, nothing from the previous track may be kept.
         do {
             self.currentMetadata = try decoder.metadata(from: url)
         } catch {
+            self.currentMetadata = nil
             Log.engine.warning("Could not load metadata: \(error.localizedDescription)")
         }
         
