@@ -88,32 +88,23 @@ public class DeviceCapabilityHelper {
         // Get effective max rate using priority logic
         let effectiveMax = getEffectiveMaxSampleRate(for: device, settings: settings)
         
-        // If there's an effective max and file rate exceeds it
-        if let maxRate = effectiveMax, fileRate > maxRate {
-            // Find the highest supported rate that doesn't exceed the max
-            let validRates = device.supportedSampleRates.filter { $0 <= maxRate }
-            if let targetRate = validRates.max() {
-                Log.device.info("Downsampling: \(fileRate)Hz → \(targetRate)Hz (max: \(maxRate)Hz)")
-                return targetRate
-            }
-        }
-        
-        // Check if device supports the file's native rate
-        if device.supports(sampleRate: fileRate) {
-            Log.device.debug("Using native sample rate: \(fileRate)Hz")
+        guard let targetRate = RatePolicy.targetRate(
+            fileRate: fileRate,
+            supportedRates: device.supportedSampleRates,
+            maxRate: effectiveMax
+        ) else {
+            Log.device.warning("Device reports no usable sample rate, using file rate: \(fileRate)Hz")
             return fileRate
         }
         
-        // Find closest supported rate
-        let closestRate = device.supportedSampleRates.min { abs($0 - fileRate) < abs($1 - fileRate) }
-        if let targetRate = closestRate {
-            Log.device.info("Converting: \(fileRate)Hz → \(targetRate)Hz (closest supported)")
-            return targetRate
+        if RatePolicy.ratesMatch(targetRate, fileRate) {
+            Log.device.debug("Using native sample rate: \(fileRate)Hz")
+        } else if targetRate < fileRate {
+            Log.device.info("Downsampling forced by the output: \(fileRate)Hz → \(targetRate)Hz")
+        } else {
+            Log.device.warning("Upsampling forced by the output (no rate at or below the file's): \(fileRate)Hz → \(targetRate)Hz")
         }
-        
-        // Fallback to file rate (should not happen)
-        Log.device.warning("No suitable rate found, using file rate: \(fileRate)Hz")
-        return fileRate
+        return targetRate
     }
     
     /// Check if downsampling will occur

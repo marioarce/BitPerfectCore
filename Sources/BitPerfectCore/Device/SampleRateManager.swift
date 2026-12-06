@@ -41,26 +41,11 @@ public final class SampleRateManager {
         device.supports(sampleRate: sampleRate)
     }
     
-    /// Finds the nearest supported sample rate for a device.
-    /// If the requested rate is supported, returns it unchanged.
-    /// Otherwise, returns the highest supported rate that is lower than the requested rate.
+    /// Finds the rate to play a file at on a device, following `RatePolicy`:
+    /// the native rate if supported, otherwise a same-family rate below it, otherwise
+    /// the highest rate below it, and only as a last resort the lowest supported rate.
     public func findNearestSupportedRate(device: AudioDevice, requestedRate: Double) -> Double? {
-        let supportedRates = device.supportedSampleRates.sorted()
-        
-        // If the requested rate is supported, use it
-        if supportedRates.contains(requestedRate) {
-            return requestedRate
-        }
-        
-        // Find the highest supported rate that is lower than requested
-        // This is the best option for downsampling (e.g., 192kHz -> 96kHz)
-        let lowerRates = supportedRates.filter { $0 < requestedRate }
-        if let bestRate = lowerRates.last {
-            return bestRate
-        }
-        
-        // If no lower rate exists, use the lowest supported rate
-        return supportedRates.first
+        RatePolicy.targetRate(fileRate: requestedRate, supportedRates: device.supportedSampleRates)
     }
     
     /// Matches the device sample rate to the source, with automatic downsampling if needed.

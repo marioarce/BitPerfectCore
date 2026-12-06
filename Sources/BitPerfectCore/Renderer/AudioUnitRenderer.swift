@@ -189,8 +189,9 @@ public final class AudioUnitRenderer {
             // Explicit target rate provided, but check if compatibility mode should override it
             let effectiveMax = helper.getEffectiveMaxSampleRate(for: device)
             if let maxRate = effectiveMax, requestedRate > maxRate {
-                // Compatibility mode or other limitation takes precedence
-                finalTargetRate = min(requestedRate, maxRate)
+                // Compatibility mode or a verified limit takes precedence. Use the policy's
+                // choice under that limit, so the result is always a rate the device supports.
+                finalTargetRate = recommendedRate
                 Log.renderer.info("Explicit target rate \(requestedRate)Hz limited to \(finalTargetRate)Hz by device capability")
             } else {
                 finalTargetRate = requestedRate
