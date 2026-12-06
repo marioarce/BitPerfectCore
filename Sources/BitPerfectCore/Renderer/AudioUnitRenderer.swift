@@ -31,6 +31,9 @@ public final class AudioUnitRenderer {
     private var device: AudioDevice?
     private var extAudioFile: ExtAudioFileRef?
     private var fileFormat: AudioStreamBasicDescription
+    /// The file's own sample rate. `fileFormat` holds the client (playback) format,
+    /// whose rate differs when the stream is resampled.
+    private var sourceSampleRate: Double = 0
     private var isRunning = false
     private var exclusiveMode = false
     private var currentFrame: Int64 = 0
@@ -149,6 +152,7 @@ public final class AudioUnitRenderer {
             throw BitPerfectError.operationFailed("Failed to get file format: \(status)")
         }
         
+        self.sourceSampleRate = fileASBD.mSampleRate
         Log.renderer.info("File format: \(fileASBD.mSampleRate)Hz, \(fileASBD.mBitsPerChannel)-bit, \(fileASBD.mChannelsPerFrame)ch")
         Log.renderer.debug("Format ID: \(fileASBD.mFormatID) | Flags: \(fileASBD.mFormatFlags)")
         
@@ -760,8 +764,17 @@ public final class AudioUnitRenderer {
         // Clamp to valid range
         let clampedFrame = max(0, min(targetFrame, totalFrames))
         
+        // ExtAudioFileSeek takes a position in the file's own frames, while currentFrame
+        // and totalFrames count client (playback) frames, which differ when resampling.
+        let fileFrame: Int64
+        if sourceSampleRate > 0, !RatePolicy.ratesMatch(sourceSampleRate, fileFormat.mSampleRate) {
+            fileFrame = Int64((Double(clampedFrame) * sourceSampleRate / fileFormat.mSampleRate).rounded())
+        } else {
+            fileFrame = clampedFrame
+        }
+        
         // Seek in the file
-        let status = ExtAudioFileSeek(file, clampedFrame)
+        let status = ExtAudioFileSeek(file, fileFrame)
         guard status == noErr else {
             throw BitPerfectError.operationFailed("Failed to seek: \(status)")
         }
