@@ -1,0 +1,133 @@
+import Foundation
+import AudioToolbox
+
+/// Decodes a file into a ring buffer on its own thread, so the render callback only
+/// copies memory.
+///
+/// Disk reads, FLAC/ALAC decoding and (when the output forces it) sample rate
+/// conversion all happen here, never on the real-time thread. The ring buffer holds
+/// a few seconds of audio, which also covers slow reads of cloud-synced files.
+///
+/// Threading: `prefill`, `start`, `stop` and `isRunning` are called from one control
+/// thread. The file must not be touched elsewhere while the decoder runs.
+final class StreamDecoder: @unchecked Sendable {
+
+    /// Frames decoded per `ExtAudioFileRead` call.
+    static let chunkFrames = 4096
+
+    private let file: ExtAudioFileRef
+    private let ring: RingBuffer
+    private let bytesPerFrame: Int
+    private let channels: UInt32
+    /// Set to 1 once the file has no more frames (or a read failed).
+    let endOfStream: AtomicInt64
+    private let stopRequested = AtomicInt64(0)
+    private let scratch: UnsafeMutableRawPointer
+    private var thread: Thread?
+    private let exited = DispatchSemaphore(value: 0)
+    private let wake = DispatchSemaphore(value: 0)
+
+    /// The last read error, if any. Written by the decoder thread, read after `stop`.
+    private(set) var readError: OSStatus = noErr
+
+    /// - Parameters:
+    ///   - file: An open file with its client format already set.
+    ///   - format: That client format (packed, interleaved PCM).
+    ///   - ring: The buffer to fill; its capacity must be a whole number of frames.
+    ///   - endOfStream: Set to 1 when the file is fully decoded.
+    init(file: ExtAudioFileRef, format: AudioStreamBasicDescription, ring: RingBuffer, endOfStream: AtomicInt64) {
+        self.file = file
+        self.ring = ring
+        self.bytesPerFrame = Int(format.mBytesPerFrame)
+        self.channels = format.mChannelsPerFrame
+        self.endOfStream = endOfStream
+        self.scratch = UnsafeMutableRawPointer.allocate(
+            byteCount: Self.chunkFrames * Int(format.mBytesPerFrame),
+            alignment: 16
+        )
+    }
+
+    deinit {
+        stop()
+        scratch.deallocate()
+    }
+
+    var isRunning: Bool {
+        thread != nil
+    }
+
+    /// Fills the buffer on the calling thread. Only while the decoder thread is stopped.
+    func prefill() {
+        precondition(thread == nil, "prefill while the decoder thread runs")
+        decodeWhileThereIsRoom()
+    }
+
+    /// Starts the decoder thread.
+    func start() {
+        guard thread == nil else { return }
+        stopRequested.value = 0
+        let thread = Thread { [self] in
+            self.run()
+        }
+        thread.name = "BitPerfectCore.StreamDecoder"
+        thread.qualityOfService = .userInteractive
+        self.thread = thread
+        thread.start()
+    }
+
+    /// Stops the decoder thread and waits for it to exit.
+    func stop() {
+        guard thread != nil else { return }
+        stopRequested.value = 1
+        wake.signal()
+        exited.wait()
+        thread = nil
+    }
+
+    private func run() {
+        while stopRequested.value == 0 {
+            let decoded = decodeWhileThereIsRoom()
+            if decoded == 0 {
+                // The buffer is full or the file is done: check again shortly. The render
+                // thread never signals (that would not be real-time safe), so this polls.
+                _ = wake.wait(timeout: .now() + .milliseconds(10))
+            }
+        }
+        exited.signal()
+    }
+
+    /// Decodes until the buffer is full or the file ends. Returns the frames decoded.
+    @discardableResult
+    private func decodeWhileThereIsRoom() -> Int {
+        var total = 0
+        while endOfStream.value == 0 && stopRequested.value == 0 {
+            let roomFrames = ring.writable / bytesPerFrame
+            guard roomFrames > 0 else { break }
+
+            var frames = UInt32(min(roomFrames, Self.chunkFrames))
+            var bufferList = AudioBufferList(
+                mNumberBuffers: 1,
+                mBuffers: AudioBuffer(
+                    mNumberChannels: channels,
+                    mDataByteSize: frames * UInt32(bytesPerFrame),
+                    mData: scratch
+                )
+            )
+            let status = ExtAudioFileRead(file, &frames, &bufferList)
+            if status != noErr {
+                readError = status
+                Log.renderer.error("Decoding stopped, ExtAudioFileRead failed: \(status)")
+                endOfStream.value = 1
+                break
+            }
+            if frames == 0 {
+                endOfStream.value = 1
+                break
+            }
+            // The room was checked above and only this thread writes, so it all fits.
+            ring.write(scratch, count: Int(frames) * bytesPerFrame)
+            total += Int(frames)
+        }
+        return total
+    }
+}
