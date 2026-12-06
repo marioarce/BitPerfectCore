@@ -179,23 +179,12 @@ struct BitPerfectCLI {
         }
         print("\nDevice Sample Rate: \(formatSampleRate(currentRate))")
         
-        if abs(currentRate - metadata.sampleRate) > AudioConstants.sampleRateComparisonTolerance {
-            print("⚠️  Configuring device to match file sample rate...")
-            do {
-                try sampleRateManager.matchDeviceRate(device: device, to: metadata.sampleRate)
-                let newRate = try sampleRateManager.getCurrentSampleRate(device: device)
-            if abs(newRate - metadata.sampleRate) < AudioConstants.sampleRateComparisonTolerance {
-                print("✓ Device configured to \(formatSampleRate(newRate))")
-            } else {
-                print("⚠️  Device sample rate could not be changed (device limitation)")
-                print("   File: \(formatSampleRate(metadata.sampleRate)) → Device: \(formatSampleRate(newRate))")
-                print("   Note: macOS will perform sample rate conversion")
-                }
-            } catch {
-                print("⚠️  Failed to configure sample rate: \(error.localizedDescription)")
-            }
+        if device.supports(sampleRate: metadata.sampleRate) {
+            print("✓ The device supports the file's sample rate; the engine will switch to it")
         } else {
-            print("✓ Sample rates match")
+            let maxRate = device.supportedSampleRates.max() ?? 0
+            print("⚠️  The device does not support \(formatSampleRate(metadata.sampleRate)) (highest: \(formatSampleRate(maxRate)))")
+            print("   The engine will convert the sample rate, so this playback will not be bit-perfect")
         }
         
         print("\n▶️  Starting playback...")
@@ -210,10 +199,17 @@ struct BitPerfectCLI {
                 return
             }
             
-            if engine.isExclusiveMode {
-                print("✓ Exclusive mode enabled (bit-perfect)")
+            if let status = engine.playbackStatus {
+                print("\(status.isBitPerfect ? "✓" : "⚠️ ") \(status.summary)")
+                print("   File:   \(describe(status.source))")
+                print("   Output: \(describe(status.device))")
+                for note in status.notes {
+                    print("   Note: \(note)")
+                }
+            } else if engine.isExclusiveMode {
+                print("✓ Exclusive mode enabled")
             } else {
-                print("⚠️  Exclusive mode not available (shared mode)")
+                print("⚠️  Shared mode (system mixer in the path)")
             }
             
             // Wait for playback to complete
@@ -471,6 +467,11 @@ struct BitPerfectCLI {
         } else {
             return "Unknown"
         }
+    }
+    
+    static func describe(_ format: PlaybackStatus.Format) -> String {
+        let depth = format.bitDepth.map { "\($0)-bit" } ?? "unknown bit depth"
+        return "\(formatSampleRate(format.sampleRate)) / \(depth)"
     }
     
     static func formatSampleRate(_ rate: Double) -> String {
