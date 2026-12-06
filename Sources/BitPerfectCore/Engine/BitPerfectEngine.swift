@@ -13,11 +13,16 @@ public final class BitPerfectEngine {
     private var audioUnitRenderer: AudioUnitRenderer?
     private var device: AudioDevice?
     private var currentFileURL: URL?
+    private var useExclusiveModeValue = true
     private var isPlaying = false
     private var formatDetector: FormatDetector
     private var currentMetadata: AudioMetadata?
     private var originalSampleRateValue: Double = 0
     private var playbackSampleRateValue: Double = 0
+    private var durationValue: TimeInterval = 0
+    /// Why the current track runs at a fallback rate, if it does, so every status
+    /// published for it says so.
+    private var fallbackReason: String?
     
     private let stateSubject = CurrentValueSubject<PlaybackState, Never>(.stopped)
     private let statusSubject = CurrentValueSubject<PlaybackStatus?, Never>(nil)
@@ -41,7 +46,7 @@ public final class BitPerfectEngine {
     }
     
     public var duration: TimeInterval {
-        return audioUnitRenderer?.duration ?? 0
+        return durationValue
     }
     
     public var isExclusiveMode: Bool {
@@ -68,25 +73,75 @@ public final class BitPerfectEngine {
         self.formatDetector = FormatDetector()
     }
     
+    deinit {
+        tearDownRenderer()
+    }
+    
     /// Configures the engine with a device.
     public func configure(device: AudioDevice, useExclusiveMode: Bool = true) throws {
         self.device = device
     }
     
-    /// Plays an audio file with TRUE bit-perfect playback.
+    /// Plays an audio file with TRUE bit-perfect playback. The completion is called
+    /// before this method returns.
     public func play(url: URL, useExclusiveMode: Bool = true, completion: ((Error?) -> Void)? = nil) {
         stop()
+        do {
+            try startTrack(url: url, useExclusiveMode: useExclusiveMode, at: 0)
+            completion?(nil)
+        } catch {
+            completion?(error)
+        }
+    }
+    
+    /// Pauses playback.
+    public func pause() {
+        guard isPlaying else { return }
         
-        let format = formatDetector.detectFormat(url: url)
+        audioUnitRenderer?.stop()
+        isPlaying = false
+        stateSubject.send(.paused)
+    }
+    
+    /// Resumes playback.
+    public func resume() throws {
+        guard !isPlaying, let renderer = audioUnitRenderer else { return }
         
-        guard formatDetector.isSupported(format: format) else {
-            completion?(BitPerfectError.unsupportedFormat)
-            return
+        try renderer.start()
+        isPlaying = true
+        stateSubject.send(.playing)
+    }
+    
+    /// Stops playback.
+    public func stop() {
+        tearDownRenderer()
+        isPlaying = false
+        currentFileURL = nil
+        fallbackReason = nil
+        durationValue = 0
+        stateSubject.send(.stopped)
+        statusSubject.send(nil)
+    }
+    
+    /// Seeks to a specific time.
+    public func seek(to position: TimeInterval) throws {
+        guard let renderer = audioUnitRenderer else {
+            throw BitPerfectError.operationFailed("No audio renderer available")
         }
         
-        guard let decoder = formatDetector.decoder(for: format) else {
-            completion?(BitPerfectError.unsupportedFormat)
-            return
+        try renderer.seek(to: position)
+    }
+    
+    // MARK: - Starting a track
+    
+    /// Opens the file, configures the device and starts the output at `position`.
+    /// On success the engine is playing; on failure nothing is left running.
+    private func startTrack(url: URL, useExclusiveMode: Bool, at position: TimeInterval) throws {
+        let format = formatDetector.detectFormat(url: url)
+        
+        guard formatDetector.isSupported(format: format),
+              let decoder = formatDetector.decoder(for: format) else {
+            throw BitPerfectError.unsupportedFormat
         }
         
         // Get metadata
@@ -97,21 +152,14 @@ public final class BitPerfectEngine {
         }
         
         self.currentFileURL = url
+        self.useExclusiveModeValue = useExclusiveMode
         
         // Get default device if not set
         if device == nil {
-            let manager = AudioDeviceManager()
-            do {
-                self.device = try manager.defaultOutputDevice()
-            } catch {
-                completion?(error)
-                return
-            }
+            self.device = try AudioDeviceManager().defaultOutputDevice()
         }
-        
         guard let device = device else {
-            completion?(BitPerfectError.deviceNotFound)
-            return
+            throw BitPerfectError.deviceNotFound
         }
         
         // Log device info (detailed logging happens in AudioUnitRenderer.initialize)
@@ -119,98 +167,33 @@ public final class BitPerfectEngine {
         
         // Detect file sample rate
         let sampleRateManager = SampleRateManager()
-        let fileSampleRate: Double
-        do {
-            fileSampleRate = try sampleRateManager.detectSourceRate(from: url)
-            self.originalSampleRateValue = fileSampleRate
-        } catch {
-            completion?(error)
-            return
-        }
+        let fileSampleRate = try sampleRateManager.detectSourceRate(from: url)
+        self.originalSampleRateValue = fileSampleRate
         
-        // Check if downsampling is needed
+        // Downsample only when the device cannot take the file's rate
         let targetSampleRate: Double?
         if !device.supports(sampleRate: fileSampleRate) {
-            // Find nearest supported rate for downsampling
-            do {
-                let downsampledRate = try sampleRateManager.matchDeviceRateWithDownsampling(
-                    device: device,
-                    requestedRate: fileSampleRate
-                )
-                targetSampleRate = downsampledRate
-                self.playbackSampleRateValue = downsampledRate
-            } catch {
-                completion?(error)
-                return
-            }
+            let downsampledRate = try sampleRateManager.matchDeviceRateWithDownsampling(
+                device: device,
+                requestedRate: fileSampleRate
+            )
+            targetSampleRate = downsampledRate
+            self.playbackSampleRateValue = downsampledRate
         } else {
             targetSampleRate = nil
             self.playbackSampleRateValue = fileSampleRate
-            // Match device rate to file rate
-            do {
-                try sampleRateManager.matchDeviceRate(device: device, to: fileSampleRate)
-            } catch {
-                completion?(error)
-                return
-            }
+            try sampleRateManager.matchDeviceRate(device: device, to: fileSampleRate)
         }
         
         // Create AudioUnitRenderer for TRUE bit-perfect playback
         let renderer = AudioUnitRenderer()
-        
-        // Setup playback failure callback: retry at the next rate the policy allows below
-        // the one that failed (never a hard-coded rate), and report it as a fallback.
         renderer.onPlaybackFailure = { [weak self, weak renderer] reason, currentPosition in
             guard let self = self, let renderer = renderer else { return }
-            Log.engine.info("Automatic retry triggered: \(reason)")
-            Log.engine.debug("Current position: \(currentPosition)s")
-            
-            // Stop current playback
-            renderer.stop()
-            
-            let failedRate = self.playbackSampleRateValue
-            guard let retryRate = RatePolicy.targetRate(
-                fileRate: self.originalSampleRateValue,
-                supportedRates: device.supportedSampleRates.filter { $0 < failedRate }
-            ) else {
-                Log.engine.error("Automatic retry impossible: the device reports no rate below \(failedRate)Hz")
-                self.stop()
-                return
-            }
-            
-            do {
-                Log.engine.info("Retrying at \(retryRate)Hz...")
-                try renderer.initialize(
-                    device: device,
-                    fileURL: url,
-                    metadata: self.currentMetadata,
-                    useExclusiveMode: useExclusiveMode,
-                    targetSampleRate: retryRate
-                )
-                
-                // Resume from same position
-                try renderer.seek(to: currentPosition)
-                try renderer.start()
-                
-                // Remember the limit for this session
-                renderer.cacheDeviceLimitation(maxSampleRate: retryRate)
-                
-                // Update playback sample rate
-                self.playbackSampleRateValue = retryRate
-                self.statusSubject.send(renderer.status?.addingFallback(
-                    reason: "playback failed at \(PlaybackStatus.formatRate(failedRate)) (\(reason)), retried at \(PlaybackStatus.formatRate(retryRate))"
-                ))
-                
-                Log.engine.info("Automatic retry successful - playing at \(retryRate)Hz")
-                
-            } catch {
-                Log.engine.error("Automatic retry failed: \(error.localizedDescription)")
-                self.stop()
-            }
+            self.retryAfterPlaybackFailure(renderer: renderer, device: device, url: url, reason: reason, position: currentPosition)
         }
         
+        fallbackReason = nil
         do {
-            // Initialize with file URL, metadata, and optional target sample rate for downsampling
             try renderer.initialize(
                 device: device,
                 fileURL: url,
@@ -218,116 +201,114 @@ public final class BitPerfectEngine {
                 useExclusiveMode: useExclusiveMode,
                 targetSampleRate: targetSampleRate
             )
-            self.audioUnitRenderer = renderer
+        } catch BitPerfectError.deviceFormatRejected(let requested, let actual) {
+            // The device did not take the rate: retry at the rate the policy allows below
+            // it. There is no hard-coded last resort: if nothing lower exists, report it.
+            Log.engine.info("Device format rejected (\(requested)Hz → \(actual)Hz)")
+            let supportedRates = device.supportedSampleRates.sorted(by: >)
+            Log.engine.debug("Device supported rates: \(supportedRates.map { "\($0)Hz" }.joined(separator: ", "))")
             
-            // Start playback
-            try renderer.start()
-            
-            isPlaying = true
-            stateSubject.send(.playing)
-            statusSubject.send(renderer.status)
-            
-            completion?(nil)
-        } catch let error as BitPerfectError {
-            // Handle device format rejection - try next lower supported rate
-            if case .deviceFormatRejected(let requested, let actual) = error {
-                Log.engine.info("Device format rejected (\(requested)Hz → \(actual)Hz)")
-                
-                // Get device supported rates in descending order
-                let supportedRates = device.supportedSampleRates.sorted(by: >)
-                Log.engine.debug("Device supported rates: \(supportedRates.map { "\($0)Hz" }.joined(separator: ", "))")
-                
-                // Retry at the rate the policy allows below the rejected one. There is no
-                // hard-coded last resort: if nothing lower exists, report the error.
-                guard let fallbackRate = RatePolicy.targetRate(
-                    fileRate: self.originalSampleRateValue,
-                    supportedRates: supportedRates.filter { $0 < requested }
-                ) else {
-                    Log.engine.error("No rate below \(requested)Hz to fall back to")
-                    completion?(error)
-                    return
-                }
-                
-                Log.engine.info("Retrying with \(fallbackRate)Hz fallback...")
-                
-                do {
-                    // Reinitialize with calculated fallback rate
-                    try renderer.initialize(
-                        device: device,
-                        fileURL: url,
-                        metadata: self.currentMetadata,
-                        useExclusiveMode: useExclusiveMode,
-                        targetSampleRate: fallbackRate
-                    )
-                    self.audioUnitRenderer = renderer
-                    
-                    // Start playback
-                    try renderer.start()
-                    
-                    // Cache the limitation for future playback
-                    renderer.cacheDeviceLimitation(maxSampleRate: fallbackRate)
-                    
-                    // Update playback sample rate
-                    self.playbackSampleRateValue = fallbackRate
-                    
-                    isPlaying = true
-                    stateSubject.send(.playing)
-                    statusSubject.send(renderer.status?.addingFallback(
-                        reason: "device rejected \(PlaybackStatus.formatRate(requested)), using \(PlaybackStatus.formatRate(fallbackRate))"
-                    ))
-                    
-                    Log.engine.info("Automatic fallback successful - playing at \(fallbackRate)Hz")
-                    completion?(nil)
-                } catch {
-                    Log.engine.error("Automatic fallback failed: \(error.localizedDescription)")
-                    completion?(error)
-                }
-            } else {
-                completion?(error)
+            guard let fallbackRate = RatePolicy.targetRate(
+                fileRate: self.originalSampleRateValue,
+                supportedRates: supportedRates.filter { $0 < requested }
+            ) else {
+                Log.engine.error("No rate below \(requested)Hz to fall back to")
+                throw BitPerfectError.deviceFormatRejected(requested: requested, actual: actual)
             }
-        } catch {
-            completion?(error)
+            
+            Log.engine.info("Retrying with \(fallbackRate)Hz fallback...")
+            try renderer.initialize(
+                device: device,
+                fileURL: url,
+                metadata: self.currentMetadata,
+                useExclusiveMode: useExclusiveMode,
+                targetSampleRate: fallbackRate
+            )
+            renderer.cacheDeviceLimitation(maxSampleRate: fallbackRate)
+            self.playbackSampleRateValue = fallbackRate
+            fallbackReason = "device rejected \(PlaybackStatus.formatRate(requested)), using \(PlaybackStatus.formatRate(fallbackRate))"
+            Log.engine.info("Automatic fallback successful - playing at \(fallbackRate)Hz")
         }
-    }
-    
-    /// Pauses playback.
-    public func pause() {
-        guard isPlaying else { return }
         
-        isPlaying = false
-        stateSubject.send(.paused)
+        do {
+            if position > 0 {
+                try renderer.seek(to: position)
+            }
+            try renderer.start()
+        } catch {
+            renderer.close()
+            throw error
+        }
         
-        audioUnitRenderer?.stop()
-    }
-    
-    /// Resumes playback.
-    public func resume() throws {
-        guard !isPlaying, audioUnitRenderer != nil else { return }
-        
+        audioUnitRenderer = renderer
+        durationValue = renderer.duration
         isPlaying = true
         stateSubject.send(.playing)
-        
-        try audioUnitRenderer?.start()
+        publishStatus()
     }
     
-    /// Stops playback.
-    public func stop() {
-        isPlaying = false
-        stateSubject.send(.stopped)
-        statusSubject.send(nil)
+    /// Retries at the next rate the policy allows below the one that failed (never a
+    /// hard-coded rate), from the same position, and reports it as a fallback.
+    private func retryAfterPlaybackFailure(renderer: AudioUnitRenderer, device: AudioDevice, url: URL, reason: String, position: TimeInterval) {
+        Log.engine.info("Automatic retry triggered: \(reason)")
+        Log.engine.debug("Current position: \(position)s")
         
-        audioUnitRenderer?.stop()
-        audioUnitRenderer = nil
-        currentFileURL = nil
-    }
-    
-    /// Seeks to a specific time.
-    public func seek(to position: TimeInterval) throws {
-        guard let renderer = audioUnitRenderer else {
-            throw BitPerfectError.operationFailed("No audio renderer available")
+        renderer.stop()
+        
+        let failedRate = playbackSampleRateValue
+        guard let retryRate = RatePolicy.targetRate(
+            fileRate: originalSampleRateValue,
+            supportedRates: device.supportedSampleRates.filter { $0 < failedRate }
+        ) else {
+            Log.engine.error("Automatic retry impossible: the device reports no rate below \(failedRate)Hz")
+            stop()
+            return
         }
         
-        try renderer.seek(to: position)
+        do {
+            Log.engine.info("Retrying at \(retryRate)Hz...")
+            try renderer.initialize(
+                device: device,
+                fileURL: url,
+                metadata: currentMetadata,
+                useExclusiveMode: useExclusiveModeValue,
+                targetSampleRate: retryRate
+            )
+            try renderer.seek(to: position)
+            try renderer.start()
+            
+            // Remember the limit for this session
+            renderer.cacheDeviceLimitation(maxSampleRate: retryRate)
+            playbackSampleRateValue = retryRate
+            fallbackReason = "playback failed at \(PlaybackStatus.formatRate(failedRate)) (\(reason)), retried at \(PlaybackStatus.formatRate(retryRate))"
+            publishStatus()
+            
+            Log.engine.info("Automatic retry successful - playing at \(retryRate)Hz")
+        } catch {
+            Log.engine.error("Automatic retry failed: \(error.localizedDescription)")
+            stop()
+        }
+    }
+    
+    // MARK: - Helpers
+    
+    /// Publishes the renderer's status, with the fallback note when there is one.
+    private func publishStatus() {
+        guard let status = audioUnitRenderer?.status else {
+            statusSubject.send(nil)
+            return
+        }
+        if let reason = fallbackReason {
+            statusSubject.send(status.addingFallback(reason: reason))
+        } else {
+            statusSubject.send(status)
+        }
+    }
+    
+    /// Stops the output and releases the device, the file and exclusive mode.
+    private func tearDownRenderer() {
+        audioUnitRenderer?.close()
+        audioUnitRenderer = nil
     }
 }
 
