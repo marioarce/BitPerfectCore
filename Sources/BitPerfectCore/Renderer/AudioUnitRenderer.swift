@@ -356,12 +356,14 @@ public final class AudioUnitRenderer {
         
         // Setting a nil converter config makes ExtAudioFile apply the converter change
         var config: CFArray? = nil
-        status = ExtAudioFileSetProperty(
-            file,
-            kExtAudioFileProperty_ConverterConfig,
-            UInt32(MemoryLayout<CFArray?>.size),
-            &config
-        )
+        status = withUnsafeMutablePointer(to: &config) { configPointer in
+            ExtAudioFileSetProperty(
+                file,
+                kExtAudioFileProperty_ConverterConfig,
+                UInt32(MemoryLayout<CFArray?>.size),
+                configPointer
+            )
+        }
         if status == noErr {
             Log.renderer.info("Sample rate converter quality: maximum")
         } else {
