@@ -33,6 +33,19 @@ final class PlaybackStatusTests: XCTestCase {
         XCTAssertEqual(status.notes, ["24-bit carried in 32-bit"])
     }
 
+    /// The 2026-12-06 CXA81 run: 24-bit samples travel inside the app as 32-bit words,
+    /// but the DAC receives 24-bit, so there is nothing to tell the listener.
+    func testAWiderWordInsideTheAppIsNotReportedWhenTheWireMatches() {
+        let status = PlaybackStatus.evaluate(
+            source: format(96_000, 24), stream: format(96_000, 32), device: format(96_000, 24),
+            isExclusive: true, isBuiltInOutput: false
+        )
+
+        XCTAssertTrue(status.isBitPerfect)
+        XCTAssertEqual(status.deviations, [])
+        XCTAssertEqual(status.notes, [])
+    }
+
     // MARK: - Not bit-perfect
 
     /// The case from the 2026-12-06 log: a 192 kHz file on built-in speakers that stop at 96 kHz.

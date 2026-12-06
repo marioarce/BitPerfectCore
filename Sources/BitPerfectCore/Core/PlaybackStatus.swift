@@ -167,10 +167,13 @@ public struct PlaybackStatus: Equatable, Sendable {
                     break
                 }
             }
+            // Padding is reported for the depth on the wire. The stream inside the app is
+            // often a wider integer word (24-bit samples in 32-bit), which changes nothing
+            // the DAC receives, so it only counts when the device depth is unknown.
             if !deviations.contains(where: { if case .bitDepthReduced = $0 { return true } else { return false } }),
-               let widest = [stream.bitDepth, device.bitDepth].compactMap({ $0 }).max(),
-               widest > sourceDepth {
-                deviations.append(.bitDepthPadded(from: sourceDepth, to: widest))
+               let wire = device.bitDepth ?? stream.bitDepth,
+               wire > sourceDepth {
+                deviations.append(.bitDepthPadded(from: sourceDepth, to: wire))
             }
         } else {
             deviations.append(.sourceBitDepthUnknown)
