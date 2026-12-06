@@ -338,7 +338,9 @@ public final class AudioUnitRenderer {
                 bitDepth: Self.wireBitDepth(physical: physicalFormat, virtual: actualDeviceFormat)
             ),
             isExclusive: exclusiveMode,
-            isBuiltInOutput: device.isBuiltIn
+            isBuiltInOutput: device.isBuiltIn,
+            deviceVolume: DeviceVolume.scalar(of: device.id, channels: clientFormat.mChannelsPerFrame),
+            isMuted: DeviceVolume.isMuted(device.id)
         )
         self.status = playbackStatus
         Log.renderer.info("Playback status: \(playbackStatus.summary)")
