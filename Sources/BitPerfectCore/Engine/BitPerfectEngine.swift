@@ -4,10 +4,11 @@ import Combine
 
 /// Main orchestrator for bit-perfect audio playback.
 ///
-/// Threading: the engine is not thread-safe. Call every method and property from one
-/// thread (Perfecta uses the main thread); the publishers deliver on that thread too.
-/// Audio itself runs on the renderer's decoder and real-time threads, which never
-/// touch the engine.
+/// Threading: the engine is not thread-safe. Call every method and property on the
+/// queue given at creation (the main queue by default, which Perfecta uses); the
+/// publishers deliver there too, and so do the engine's own timers and device
+/// notifications. Audio itself runs on the renderer's decoder and real-time threads,
+/// which never touch the engine.
 public final class BitPerfectEngine {
     
     private var audioUnitRenderer: AudioUnitRenderer?
@@ -24,6 +25,12 @@ public final class BitPerfectEngine {
     /// published for it says so.
     private var fallbackReason: String?
     
+    private let queue: DispatchQueue
+    private var endOfTrackTimer: DispatchSourceTimer?
+    /// Set when the end was first seen, so the output gets one more poll interval to
+    /// play out what it already took before it is stopped.
+    private var endOfTrackSeen = false
+    
     private let stateSubject = CurrentValueSubject<PlaybackState, Never>(.stopped)
     private let statusSubject = CurrentValueSubject<PlaybackStatus?, Never>(nil)
     
@@ -37,6 +44,8 @@ public final class BitPerfectEngine {
         statusSubject.eraseToAnyPublisher()
     }
     
+    /// Publishes the playback state. `.finished` means the track played to its end;
+    /// the output is released then, and `resume()` plays the track again from the start.
     public var statePublisher: AnyPublisher<PlaybackState, Never> {
         stateSubject.eraseToAnyPublisher()
     }
@@ -69,7 +78,10 @@ public final class BitPerfectEngine {
         originalSampleRateValue > 0 && playbackSampleRateValue > 0 && originalSampleRateValue != playbackSampleRateValue
     }
     
-    public init() {
+    /// - Parameter queue: The queue the engine is used on. Its timers and device
+    ///   notifications are delivered there.
+    public init(queue: DispatchQueue = .main) {
+        self.queue = queue
         self.formatDetector = FormatDetector()
     }
     
@@ -103,13 +115,17 @@ public final class BitPerfectEngine {
         stateSubject.send(.paused)
     }
     
-    /// Resumes playback.
+    /// Resumes playback. After the track has finished, plays it again from the start.
     public func resume() throws {
-        guard !isPlaying, let renderer = audioUnitRenderer else { return }
+        guard !isPlaying else { return }
         
-        try renderer.start()
-        isPlaying = true
-        stateSubject.send(.playing)
+        if let renderer = audioUnitRenderer {
+            try renderer.start()
+            isPlaying = true
+            stateSubject.send(.playing)
+        } else if stateSubject.value == .finished, let url = currentFileURL {
+            try startTrack(url: url, useExclusiveMode: useExclusiveModeValue, at: 0)
+        }
     }
     
     /// Stops playback.
@@ -245,6 +261,7 @@ public final class BitPerfectEngine {
         isPlaying = true
         stateSubject.send(.playing)
         publishStatus()
+        startEndOfTrackTimer()
     }
     
     /// Retries at the next rate the policy allows below the one that failed (never a
@@ -290,6 +307,50 @@ public final class BitPerfectEngine {
         }
     }
     
+    // MARK: - End of track
+    
+    /// The render thread cannot call out, so the engine polls the flag the renderer
+    /// sets once every frame has been handed to the output.
+    private func startEndOfTrackTimer() {
+        endOfTrackTimer?.cancel()
+        endOfTrackSeen = false
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        let interval = AudioConstants.endOfTrackPollInterval
+        timer.schedule(deadline: .now() + interval, repeating: interval)
+        timer.setEventHandler { [weak self] in
+            self?.checkEndOfTrack()
+        }
+        timer.resume()
+        endOfTrackTimer = timer
+    }
+    
+    private func checkEndOfTrack() {
+        guard isPlaying, let renderer = audioUnitRenderer, renderer.hasReachedEnd else {
+            endOfTrackSeen = false
+            return
+        }
+        // The last frames are in the device's buffer: give them one more interval
+        guard endOfTrackSeen else {
+            endOfTrackSeen = true
+            return
+        }
+        finishTrack()
+    }
+    
+    /// The track played to its end: release the output and report it.
+    private func finishTrack() {
+        let underruns = audioUnitRenderer?.underrunCount ?? 0
+        tearDownRenderer()
+        isPlaying = false
+        if underruns > 0 {
+            Log.engine.warning("Track finished after \(underruns) buffer underrun(s)")
+        } else {
+            Log.engine.info("Track finished")
+        }
+        stateSubject.send(.finished)
+        statusSubject.send(nil)
+    }
+    
     // MARK: - Helpers
     
     /// Publishes the renderer's status, with the fallback note when there is one.
@@ -307,13 +368,15 @@ public final class BitPerfectEngine {
     
     /// Stops the output and releases the device, the file and exclusive mode.
     private func tearDownRenderer() {
+        endOfTrackTimer?.cancel()
+        endOfTrackTimer = nil
         audioUnitRenderer?.close()
         audioUnitRenderer = nil
     }
 }
 
 /// Playback state.
-public enum PlaybackState {
+public enum PlaybackState: Equatable {
     case stopped
     case playing
     case paused
