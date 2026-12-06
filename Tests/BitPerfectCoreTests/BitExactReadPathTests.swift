@@ -68,7 +68,6 @@ final class BitExactReadPathTests: XCTestCase {
     }
 
     func testALAC24At96000IsBitExact() throws {
-        expectKnownFailure("B1: the ALAC decoder reports 16-bit for 24-bit files, so the client format truncates them")
         try assertBitExact(.alac, sampleRate: 96_000, bitDepth: 24)
     }
 
@@ -77,7 +76,6 @@ final class BitExactReadPathTests: XCTestCase {
     }
 
     func testFLAC24At192000IsBitExact() throws {
-        expectKnownFailure("B1: the FLAC decoder reports 16-bit for 24-bit files, so the client format truncates them")
         try assertBitExact(.flac, sampleRate: 192_000, bitDepth: 24)
     }
 
@@ -139,15 +137,6 @@ final class BitExactReadPathTests: XCTestCase {
                 "first mismatch at sample \(index): decoded \(decoded[index]), expected \(expected[index])",
                 file: file, line: line
             )
-        }
-    }
-
-    /// Marks the rest of the test as a known, documented failure. The suite stays green
-    /// while the bug is open, and the test fails as "unexpectedly passed" once the bug
-    /// is fixed, which is the signal to remove the marker.
-    private func expectKnownFailure(_ reason: String) {
-        if #available(macOS 11.3, *) {
-            XCTExpectFailure(reason)
         }
     }
 }

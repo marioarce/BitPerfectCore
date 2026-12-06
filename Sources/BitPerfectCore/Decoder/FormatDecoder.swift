@@ -29,6 +29,7 @@ public struct AudioMetadata {
     
     public let duration: TimeInterval
     public let sampleRate: Double
+    /// The source bit depth, or 0 when it cannot be told (lossy formats).
     public let bitDepth: Int
     public let channels: Int
     public let bitrate: Int?

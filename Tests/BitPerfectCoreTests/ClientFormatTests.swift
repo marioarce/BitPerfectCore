@@ -16,7 +16,7 @@ final class ClientFormatTests: XCTestCase {
         XCTAssertEqual(client.mFormatFlags, fileFormat.mFormatFlags)
     }
 
-    func testCompressedUsesMetadataDepthFirst() {
+    func testCompressedUsesMetadataWhenTheFormatHasNoDepth() {
         let (client, source) = ClientFormat.make(fileFormat: compressedFormat(bitsPerChannel: 0), metadataBitDepth: 24)
 
         XCTAssertEqual(source, .metadata)
@@ -27,8 +27,18 @@ final class ClientFormatTests: XCTestCase {
         XCTAssertEqual(client.mFramesPerPacket, 1)
     }
 
+    func testCompressedUsesTheFormatFlagsBeforeMetadata() {
+        var format = compressedFormat(bitsPerChannel: 0)
+        format.mFormatFlags = AudioFormatFlags(kAppleLosslessFormatFlag_24BitSourceData)
+        let (client, source) = ClientFormat.make(fileFormat: format, metadataBitDepth: 16)
+
+        XCTAssertEqual(source, .formatFlags)
+        XCTAssertEqual(client.mBitsPerChannel, 24)
+        XCTAssertEqual(client.mBytesPerFrame, 6)
+    }
+
     func testCompressedFallsBackToFileBitsPerChannel() {
-        let (client, source) = ClientFormat.make(fileFormat: compressedFormat(bitsPerChannel: 20), metadataBitDepth: 0)
+        let (client, source) = ClientFormat.make(fileFormat: compressedFormat(bitsPerChannel: 20), metadataBitDepth: 16)
 
         XCTAssertEqual(source, .fileBitsPerChannel)
         XCTAssertEqual(client.mBitsPerChannel, 20)
@@ -39,7 +49,7 @@ final class ClientFormatTests: XCTestCase {
         let (client, source) = ClientFormat.make(fileFormat: compressedFormat(bitsPerChannel: 0), metadataBitDepth: nil)
 
         XCTAssertEqual(source, .defaultForCompressed)
-        XCTAssertEqual(client.mBitsPerChannel, AudioConstants.defaultCompressedFormatBitDepth)
+        XCTAssertEqual(client.mBitsPerChannel, 32, "an unknown depth is decoded without truncation")
     }
 
     private func compressedFormat(bitsPerChannel: UInt32) -> AudioStreamBasicDescription {

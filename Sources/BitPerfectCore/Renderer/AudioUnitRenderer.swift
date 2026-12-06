@@ -167,12 +167,14 @@ public final class AudioUnitRenderer {
         switch bitDepthSource {
         case .fileFormat:
             Log.renderer.info("Uncompressed PCM - using native format")
-        case .metadata:
-            Log.renderer.debug("Using metadata bit depth: \(clientFormat.mBitsPerChannel)-bit")
         case .fileBitsPerChannel:
             Log.renderer.debug("Using file format bit depth: \(clientFormat.mBitsPerChannel)-bit")
+        case .formatFlags:
+            Log.renderer.debug("Using source bit depth from the format flags: \(clientFormat.mBitsPerChannel)-bit")
+        case .metadata:
+            Log.renderer.debug("Using metadata bit depth: \(clientFormat.mBitsPerChannel)-bit")
         case .defaultForCompressed:
-            Log.renderer.warning("Bit depth unknown, defaulting to \(AudioConstants.defaultCompressedFormatBitDepth)-bit for compressed format")
+            Log.renderer.warning("Source bit depth unknown, decoding to \(AudioConstants.defaultCompressedFormatBitDepth)-bit so nothing is truncated")
         }
         if bitDepthSource != .fileFormat {
             Log.renderer.info("Compressed format - decompressing to PCM")
@@ -260,6 +262,17 @@ public final class AudioUnitRenderer {
         
         let actualDeviceFormat = try sampleRateManager.setDevicePhysicalFormat(device.id, format: clientFormat)
         
+        // The format above is the stream's virtual format (what the HAL takes from apps).
+        // The bit depth that reaches the DAC is the stream's physical format: ask for the
+        // file's own depth at the playback rate.
+        let wireBitDepth = SourceBitDepth.of(fileASBD).map(UInt32.init) ?? clientFormat.mBitsPerChannel
+        let physicalFormat = sampleRateManager.setStreamPhysicalFormat(
+            device.id,
+            sampleRate: clientFormat.mSampleRate,
+            bitDepth: wireBitDepth,
+            channels: clientFormat.mChannelsPerFrame
+        )
+        
         // CRITICAL: Verify actual hardware format after setting
         // Query the actual hardware format to ensure it matches what we requested
         let verifiedFormat = try verifyActualHardwareFormat(deviceId: device.id)
@@ -322,13 +335,24 @@ public final class AudioUnitRenderer {
             stream: .init(sampleRate: clientFormat.mSampleRate, bitDepth: Int(clientFormat.mBitsPerChannel)),
             device: .init(
                 sampleRate: verifiedFormat.mSampleRate,
-                bitDepth: actualDeviceFormat.mBitsPerChannel > 0 ? Int(actualDeviceFormat.mBitsPerChannel) : nil
+                bitDepth: Self.wireBitDepth(physical: physicalFormat, virtual: actualDeviceFormat)
             ),
             isExclusive: exclusiveMode,
-            isBuiltInOutput: device.isBuiltIn
+            isBuiltInOutput: device.isBuiltIn,
+            deviceVolume: DeviceVolume.scalar(of: device.id, channels: clientFormat.mChannelsPerFrame),
+            isMuted: DeviceVolume.isMuted(device.id)
         )
         self.status = playbackStatus
         Log.renderer.info("Playback status: \(playbackStatus.summary)")
+    }
+    
+    /// The bit depth on the wire: the physical format's when the device exposes it,
+    /// otherwise the virtual format's.
+    private static func wireBitDepth(physical: AudioStreamBasicDescription?, virtual: AudioStreamBasicDescription) -> Int? {
+        if let physical = physical, physical.mBitsPerChannel > 0 {
+            return Int(physical.mBitsPerChannel)
+        }
+        return virtual.mBitsPerChannel > 0 ? Int(virtual.mBitsPerChannel) : nil
     }
     
     /// Sets ExtAudioFile's sample rate converter to its highest quality. The default

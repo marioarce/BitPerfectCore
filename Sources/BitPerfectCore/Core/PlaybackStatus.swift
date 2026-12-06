@@ -35,13 +35,18 @@ public struct PlaybackStatus: Equatable, Sendable {
         case builtInOutput
         /// The engine fell back to another configuration after an error.
         case fallback(reason: String)
+        /// The device's own volume control is below 100%. Some devices apply it digitally
+        /// to the samples, others in the analog stage; Core Audio does not say which.
+        case deviceVolume(percent: Int)
+        /// The device is muted.
+        case deviceMuted
 
         /// Whether this deviation means the samples reaching the output differ from the file.
         public var breaksBitPerfect: Bool {
             switch self {
             case .resampled, .bitDepthReduced, .sourceBitDepthUnknown, .sharedMode, .builtInOutput:
                 return true
-            case .bitDepthPadded, .fallback:
+            case .bitDepthPadded, .fallback, .deviceVolume, .deviceMuted:
                 return false
             }
         }
@@ -64,6 +69,10 @@ public struct PlaybackStatus: Equatable, Sendable {
                 return "built-in output applies processing"
             case let .fallback(reason):
                 return "fallback: \(reason)"
+            case let .deviceVolume(percent):
+                return "device volume at \(percent)%, may be applied digitally"
+            case .deviceMuted:
+                return "output muted"
             }
         }
     }
@@ -130,13 +139,17 @@ public struct PlaybackStatus: Equatable, Sendable {
     ///   - isExclusive: Whether hog mode is active.
     ///   - isBuiltInOutput: Whether the device is the Mac's built-in speakers or headphones.
     ///   - fallbackReason: Why the engine fell back, if it did.
+    ///   - deviceVolume: The device's volume scalar (0...1), if it has a volume control.
+    ///   - isMuted: Whether the device is muted.
     public static func evaluate(
         source: Format,
         stream: Format,
         device: Format,
         isExclusive: Bool,
         isBuiltInOutput: Bool,
-        fallbackReason: String? = nil
+        fallbackReason: String? = nil,
+        deviceVolume: Float? = nil,
+        isMuted: Bool = false
     ) -> PlaybackStatus {
         var deviations: [Deviation] = []
 
@@ -154,10 +167,13 @@ public struct PlaybackStatus: Equatable, Sendable {
                     break
                 }
             }
+            // Padding is reported for the depth on the wire. The stream inside the app is
+            // often a wider integer word (24-bit samples in 32-bit), which changes nothing
+            // the DAC receives, so it only counts when the device depth is unknown.
             if !deviations.contains(where: { if case .bitDepthReduced = $0 { return true } else { return false } }),
-               let widest = [stream.bitDepth, device.bitDepth].compactMap({ $0 }).max(),
-               widest > sourceDepth {
-                deviations.append(.bitDepthPadded(from: sourceDepth, to: widest))
+               let wire = device.bitDepth ?? stream.bitDepth,
+               wire > sourceDepth {
+                deviations.append(.bitDepthPadded(from: sourceDepth, to: wire))
             }
         } else {
             deviations.append(.sourceBitDepthUnknown)
@@ -171,6 +187,11 @@ public struct PlaybackStatus: Equatable, Sendable {
         }
         if let reason = fallbackReason {
             deviations.append(.fallback(reason: reason))
+        }
+        if isMuted {
+            deviations.append(.deviceMuted)
+        } else if let volume = deviceVolume, volume < 0.995 {
+            deviations.append(.deviceVolume(percent: Int((max(volume, 0) * 100).rounded())))
         }
 
         return PlaybackStatus(
@@ -194,28 +215,9 @@ public struct PlaybackStatus: Equatable, Sendable {
     }
 
     /// The real bit depth of the samples stored in a file, or nil when it cannot be told.
-    ///
-    /// Linear PCM carries it in `mBitsPerChannel`. ALAC and FLAC report 0 there and carry
-    /// the source depth in their format flags instead.
+    /// See `SourceBitDepth.of(_:)`.
     public static func sourceBitDepth(of fileFormat: AudioStreamBasicDescription) -> Int? {
-        if fileFormat.mBitsPerChannel > 0 {
-            return Int(fileFormat.mBitsPerChannel)
-        }
-        guard fileFormat.mFormatID == kAudioFormatAppleLossless || fileFormat.mFormatID == kAudioFormatFLAC else {
-            return nil
-        }
-        switch fileFormat.mFormatFlags {
-        case AudioFormatFlags(kAppleLosslessFormatFlag_16BitSourceData):
-            return 16
-        case AudioFormatFlags(kAppleLosslessFormatFlag_20BitSourceData):
-            return 20
-        case AudioFormatFlags(kAppleLosslessFormatFlag_24BitSourceData):
-            return 24
-        case AudioFormatFlags(kAppleLosslessFormatFlag_32BitSourceData):
-            return 32
-        default:
-            return nil
-        }
+        SourceBitDepth.of(fileFormat)
     }
 
     // MARK: - Helpers

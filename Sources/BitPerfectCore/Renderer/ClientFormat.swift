@@ -12,10 +12,12 @@ public enum ClientFormat {
     public enum BitDepthSource: Equatable {
         /// Uncompressed PCM: the file's own format is used unchanged.
         case fileFormat
-        /// Compressed file: the depth reported by the decoder's metadata.
-        case metadata
         /// Compressed file: `mBitsPerChannel` of the file's data format.
         case fileBitsPerChannel
+        /// Compressed lossless file (ALAC, FLAC): the source depth in the format flags.
+        case formatFlags
+        /// Compressed file: the depth reported by the decoder's metadata.
+        case metadata
         /// Compressed file with no known depth: `AudioConstants.defaultCompressedFormatBitDepth`.
         case defaultForCompressed
     }
@@ -34,14 +36,20 @@ public enum ClientFormat {
             return (fileFormat, .fileFormat)
         }
 
+        // The file's own format is the authority. Decoder metadata comes last because
+        // decoders used to report 16-bit whenever mBitsPerChannel was 0 (ALAC, FLAC),
+        // which truncated 24-bit files.
         let bitDepth: UInt32
         let source: BitDepthSource
-        if let metadataBitDepth = metadataBitDepth, metadataBitDepth > 0 {
-            bitDepth = UInt32(metadataBitDepth)
-            source = .metadata
-        } else if fileFormat.mBitsPerChannel > 0 {
+        if fileFormat.mBitsPerChannel > 0 {
             bitDepth = fileFormat.mBitsPerChannel
             source = .fileBitsPerChannel
+        } else if let flagsDepth = SourceBitDepth.of(fileFormat) {
+            bitDepth = UInt32(flagsDepth)
+            source = .formatFlags
+        } else if let metadataBitDepth = metadataBitDepth, metadataBitDepth > 0 {
+            bitDepth = UInt32(metadataBitDepth)
+            source = .metadata
         } else {
             bitDepth = AudioConstants.defaultCompressedFormatBitDepth
             source = .defaultForCompressed
