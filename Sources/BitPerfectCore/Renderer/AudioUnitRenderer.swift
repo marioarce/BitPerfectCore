@@ -300,6 +300,11 @@ public final class AudioUnitRenderer {
             Log.renderer.debug("ExtAudioFile client format updated to match device")
         }
         
+        // When the output forces resampling, use the converter's highest quality
+        if !RatePolicy.ratesMatch(clientFormat.mSampleRate, fileASBD.mSampleRate) {
+            applyMaximumConverterQuality(to: file)
+        }
+        
         // Update fileFormat to match the actual format we're using
         self.fileFormat = clientFormat
         
@@ -324,6 +329,44 @@ public final class AudioUnitRenderer {
         )
         self.status = playbackStatus
         Log.renderer.info("Playback status: \(playbackStatus.summary)")
+    }
+    
+    /// Sets ExtAudioFile's sample rate converter to its highest quality. The default
+    /// quality is lower; this is only used when resampling is forced by the output.
+    private func applyMaximumConverterQuality(to file: ExtAudioFileRef) {
+        var converter: AudioConverterRef?
+        var size = UInt32(MemoryLayout<AudioConverterRef?>.size)
+        var status = ExtAudioFileGetProperty(file, kExtAudioFileProperty_AudioConverter, &size, &converter)
+        guard status == noErr, let audioConverter = converter else {
+            Log.renderer.warning("Could not access the sample rate converter: \(status)")
+            return
+        }
+        
+        var quality = UInt32(kAudioConverterQuality_Max)
+        status = AudioConverterSetProperty(
+            audioConverter,
+            kAudioConverterSampleRateConverterQuality,
+            UInt32(MemoryLayout<UInt32>.size),
+            &quality
+        )
+        guard status == noErr else {
+            Log.renderer.warning("Could not set the sample rate converter quality: \(status)")
+            return
+        }
+        
+        // Setting a nil converter config makes ExtAudioFile apply the converter change
+        var config: CFArray? = nil
+        status = ExtAudioFileSetProperty(
+            file,
+            kExtAudioFileProperty_ConverterConfig,
+            UInt32(MemoryLayout<CFArray?>.size),
+            &config
+        )
+        if status == noErr {
+            Log.renderer.info("Sample rate converter quality: maximum")
+        } else {
+            Log.renderer.warning("Could not apply the sample rate converter settings: \(status)")
+        }
     }
     
     private func setupAudioUnit() throws {
