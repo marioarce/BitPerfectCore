@@ -175,7 +175,29 @@ public final class SampleRateManager {
             throw BitPerfectError.operationFailed("Failed to set device sample rate: \(status)")
         }
         
-        Thread.sleep(forTimeInterval: AudioConstants.deviceConfigSettleDelay)
+        // Wait until the device reports the new rate, rather than a fixed delay
+        let reported = PropertyWait.until(deviceID, propertyAddress) {
+            guard let current = self.nominalSampleRate(of: deviceID) else { return false }
+            return RatePolicy.ratesMatch(current, sampleRate)
+        }
+        if !reported {
+            Log.sampleRate.warning("The device did not report \(sampleRate)Hz within \(AudioConstants.deviceConfigTimeout)s")
+        }
+    }
+    
+    /// The device's nominal sample rate, if it can be read.
+    private func nominalSampleRate(of deviceID: AudioDeviceID) -> Double? {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyNominalSampleRate,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: AudioConstants.propertyElementMain
+        )
+        var rate: Double = 0
+        var size = UInt32(MemoryLayout<Double>.size)
+        guard AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &rate) == noErr else {
+            return nil
+        }
+        return rate
     }
     
     /// Reads back the actual physical format the device is using
@@ -233,7 +255,11 @@ public final class SampleRateManager {
             throw BitPerfectError.operationFailed("Failed to set device physical format: \(status)")
         }
         
-        Thread.sleep(forTimeInterval: AudioConstants.deviceConfigSettleDelay)
+        // Wait until the device reports the requested rate, rather than a fixed delay
+        PropertyWait.until(deviceID, propertyAddress) {
+            guard let current = self.getDevicePhysicalFormat(deviceID) else { return false }
+            return RatePolicy.ratesMatch(current.mSampleRate, format.mSampleRate)
+        }
         
         // CRITICAL: Read back the actual format to verify device accepted it
         if let actualFormat = getDevicePhysicalFormat(deviceID) {
@@ -291,7 +317,12 @@ public final class SampleRateManager {
                 &format
             )
             if status == noErr {
-                Thread.sleep(forTimeInterval: AudioConstants.deviceConfigSettleDelay)
+                let requested = format
+                PropertyWait.until(streamID, address) {
+                    guard let current = self.streamPhysicalFormat(streamID) else { return false }
+                    return RatePolicy.ratesMatch(current.mSampleRate, requested.mSampleRate)
+                        && current.mBitsPerChannel == requested.mBitsPerChannel
+                }
                 Log.sampleRate.info("Requested physical format: \(format.mSampleRate)Hz, \(format.mBitsPerChannel)-bit")
             } else {
                 Log.sampleRate.warning("Could not set the physical format: \(status)")

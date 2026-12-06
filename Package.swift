@@ -20,8 +20,11 @@ let package = Package(
     ],
     targets: [
         .target(
+            name: "CBitPerfectAtomics"
+        ),
+        .target(
             name: "BitPerfectCore",
-            dependencies: [],
+            dependencies: ["CBitPerfectAtomics"],
             swiftSettings: [
                 .enableUpcomingFeature("BareSlashRegexLiterals")
             ]

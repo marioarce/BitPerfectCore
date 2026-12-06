@@ -79,7 +79,22 @@ public enum AudioConstants {
     // MARK: - Device Configuration
 
     /// Delay after setting device sample rate to allow hardware to settle (seconds).
+    @available(*, deprecated, message: "The engine now waits for the device to report the change; see deviceConfigTimeout")
     public static let deviceConfigSettleDelay: TimeInterval = 0.2
+
+    /// Longest wait for a device to report a rate or format change (seconds). The wait
+    /// ends as soon as the device reports the change.
+    public static let deviceConfigTimeout: TimeInterval = 0.5
+
+    // MARK: - Playback Pipeline
+
+    /// Audio decoded ahead of the output (seconds). Covers slow reads, such as files
+    /// that a cloud drive downloads on demand.
+    public static let decodeAheadSeconds: Double = 2.0
+
+    /// Audio decoded on the caller's thread before the output starts (seconds); the
+    /// decoder thread fills the rest of the buffer while it plays.
+    public static let prefillSeconds: Double = 0.25
 
     // MARK: - Playback Behavior
 
