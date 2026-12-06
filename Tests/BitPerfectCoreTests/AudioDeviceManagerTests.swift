@@ -17,7 +17,9 @@ final class AudioDeviceManagerTests: XCTestCase {
     
     func testEnumerateDevices() throws {
         let devices = try deviceManager.enumerateDevices()
-        XCTAssertFalse(devices.isEmpty, "Should find at least one audio device")
+        if devices.isEmpty {
+            throw XCTSkip("This machine has no audio devices")
+        }
         
         for device in devices {
             XCTAssertFalse(device.name.isEmpty, "Device should have a name")
@@ -26,14 +28,14 @@ final class AudioDeviceManagerTests: XCTestCase {
     }
     
     func testDefaultOutputDevice() throws {
-        let device = try deviceManager.defaultOutputDevice()
+        let device = try requireDefaultOutputDevice(deviceManager)
         XCTAssertNotNil(device, "Should have a default output device")
         XCTAssertTrue(device.isDefault, "Device should be marked as default")
         XCTAssertTrue(device.isOutput, "Default output device should be an output device")
     }
     
     func testDeviceByID() throws {
-        let defaultDevice = try deviceManager.defaultOutputDevice()
+        let defaultDevice = try requireDefaultOutputDevice(deviceManager)
         let foundDevice = try deviceManager.device(withID: defaultDevice.id)
         
         XCTAssertEqual(foundDevice.id, defaultDevice.id)
@@ -41,7 +43,7 @@ final class AudioDeviceManagerTests: XCTestCase {
     }
     
     func testDeviceByUID() throws {
-        let defaultDevice = try deviceManager.defaultOutputDevice()
+        let defaultDevice = try requireDefaultOutputDevice(deviceManager)
         let foundDevice = try deviceManager.device(withUID: defaultDevice.uid)
         
         XCTAssertNotNil(foundDevice)
