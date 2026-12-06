@@ -3,6 +3,11 @@ import AVFoundation
 import Combine
 
 /// Main orchestrator for bit-perfect audio playback.
+///
+/// Threading: the engine is not thread-safe. Call every method and property from one
+/// thread (Perfecta uses the main thread); the publishers deliver on that thread too.
+/// Audio itself runs on the renderer's decoder and real-time threads, which never
+/// touch the engine.
 public final class BitPerfectEngine {
     
     private var audioUnitRenderer: AudioUnitRenderer?
@@ -155,8 +160,8 @@ public final class BitPerfectEngine {
         
         // Setup playback failure callback: retry at the next rate the policy allows below
         // the one that failed (never a hard-coded rate), and report it as a fallback.
-        renderer.onPlaybackFailure = { [weak self] reason, currentPosition in
-            guard let self = self else { return }
+        renderer.onPlaybackFailure = { [weak self, weak renderer] reason, currentPosition in
+            guard let self = self, let renderer = renderer else { return }
             Log.engine.info("Automatic retry triggered: \(reason)")
             Log.engine.debug("Current position: \(currentPosition)s")
             
