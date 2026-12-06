@@ -19,7 +19,8 @@ public final class FLACDecoder: FormatDecoder {
         let format = file.fileFormat
         
         let duration = Double(file.length) / format.sampleRate
-        let bitDepth = Int(format.streamDescription.pointee.mBitsPerChannel)
+        // ALAC and FLAC carry the source depth in the format flags; 0 means unknown
+        let bitDepth = SourceBitDepth.of(format.streamDescription.pointee) ?? 0
         let channels = Int(format.channelCount)
         
         var title: String?
@@ -120,7 +121,7 @@ public final class FLACDecoder: FormatDecoder {
             artwork: artwork,
             duration: duration,
             sampleRate: format.sampleRate,
-            bitDepth: bitDepth > 0 ? bitDepth : 16,
+            bitDepth: bitDepth,
             channels: channels,
             format: "FLAC"
         )

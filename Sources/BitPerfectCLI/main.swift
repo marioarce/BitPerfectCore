@@ -165,7 +165,7 @@ struct BitPerfectCLI {
         
         print("\nAudio Format:")
         print("  Sample Rate: \(formatSampleRate(metadata.sampleRate))")
-        print("  Bit Depth: \(metadata.bitDepth)-bit")
+        print("  Bit Depth: \(metadata.bitDepth > 0 ? "\(metadata.bitDepth)-bit" : "unknown")")
         print("  Channels: \(metadata.channels)")
         print("  Duration: \(formatDuration(metadata.duration))")
         
