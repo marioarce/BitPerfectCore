@@ -52,6 +52,36 @@ final class StreamDecoderTests: XCTestCase {
         XCTAssertEqual(ring.readable, fixture.samples.count * Int(client.mBytesPerFrame) / fixture.channels)
     }
 
+    /// A seek stops the decoder, empties the buffer and prefills again before output
+    /// restarts. That prefill must decode, or the first callbacks after a seek run dry.
+    func testPrefillAfterStopDecodesAgain() throws {
+        let fixture = try AudioFixtureFactory.make(.wav, sampleRate: 44_100, bitDepth: 16, in: directory)
+        let (file, client) = try open(fixture, clientBitDepth: 32)
+        defer { ExtAudioFileDispose(file) }
+
+        let bytesPerFrame = Int(client.mBytesPerFrame)
+        let ring = try XCTUnwrap(RingBuffer(capacity: 1024 * bytesPerFrame))
+        let endOfStream = AtomicInt64(0)
+        let decoder = StreamDecoder(file: file, format: client, ring: ring, endOfStream: endOfStream)
+        decoder.prefill(frames: 256)
+        decoder.start()
+        decoder.stop()
+
+        // What a seek does: drop what was decoded ahead, move the file, prefill
+        ring.reset()
+        XCTAssertEqual(ExtAudioFileSeek(file, 0), noErr)
+        decoder.prefill(frames: 256)
+
+        XCTAssertEqual(ring.readable, 256 * bytesPerFrame, "the prefill after a stop must decode")
+        var received = [Int32](repeating: 0, count: 256 * fixture.channels)
+        let bytes = received.withUnsafeMutableBytes { raw in
+            ring.read(into: raw.baseAddress!, count: raw.count)
+        }
+        XCTAssertEqual(bytes, 256 * bytesPerFrame)
+        let shift = Int32(32 - 16)
+        XCTAssertEqual(received, fixture.samples.prefix(received.count).map { $0 << shift })
+    }
+
     // MARK: - Helpers
 
     private func assertDeliveredBitExact(_ container: FixtureContainer, sampleRate: Double, bitDepth: Int) throws {
