@@ -56,10 +56,11 @@ final class StreamDecoder: @unchecked Sendable {
         thread != nil
     }
 
-    /// Fills the buffer on the calling thread. Only while the decoder thread is stopped.
-    func prefill() {
+    /// Decodes up to `frames` frames on the calling thread, so the first render callback
+    /// has audio; the decoder thread fills the rest. Only while that thread is stopped.
+    func prefill(frames: Int = .max) {
         precondition(thread == nil, "prefill while the decoder thread runs")
-        decodeWhileThereIsRoom()
+        decodeWhileThereIsRoom(limit: frames)
     }
 
     /// Starts the decoder thread.
@@ -96,12 +97,13 @@ final class StreamDecoder: @unchecked Sendable {
         exited.signal()
     }
 
-    /// Decodes until the buffer is full or the file ends. Returns the frames decoded.
+    /// Decodes until the buffer is full, the file ends or `limit` frames are decoded.
+    /// Returns the frames decoded.
     @discardableResult
-    private func decodeWhileThereIsRoom() -> Int {
+    private func decodeWhileThereIsRoom(limit: Int = .max) -> Int {
         var total = 0
-        while endOfStream.value == 0 && stopRequested.value == 0 {
-            let roomFrames = ring.writable / bytesPerFrame
+        while endOfStream.value == 0 && stopRequested.value == 0 && total < limit {
+            let roomFrames = min(ring.writable / bytesPerFrame, limit - total)
             guard roomFrames > 0 else { break }
 
             var frames = UInt32(min(roomFrames, Self.chunkFrames))

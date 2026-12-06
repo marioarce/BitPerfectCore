@@ -92,6 +92,10 @@ public enum AudioConstants {
     /// that a cloud drive downloads on demand.
     public static let decodeAheadSeconds: Double = 2.0
 
+    /// Audio decoded on the caller's thread before the output starts (seconds); the
+    /// decoder thread fills the rest of the buffer while it plays.
+    public static let prefillSeconds: Double = 0.25
+
     // MARK: - Playback Behavior
 
     /// Time threshold (seconds) for previous-track behavior.

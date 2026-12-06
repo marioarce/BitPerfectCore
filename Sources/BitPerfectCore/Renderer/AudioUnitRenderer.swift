@@ -709,7 +709,7 @@ public final class AudioUnitRenderer {
         
         // Have audio ready before the first callback, then keep decoding ahead
         if let decoder = decoder, !decoder.isRunning {
-            decoder.prefill()
+            decoder.prefill(frames: Int(fileFormat.mSampleRate * AudioConstants.prefillSeconds))
             decoder.start()
         }
         
