@@ -702,6 +702,47 @@ public final class AudioUnitRenderer {
         Log.renderer.info("Exclusive mode disabled")
     }
     
+    /// Reads the device again and updates `status`: its nominal rate, its bit depth on
+    /// the wire, who holds exclusive mode, its volume and its mute state. Call it when
+    /// the device reports a change during playback, so the status stays true.
+    @discardableResult
+    public func refreshStatus() -> PlaybackStatus? {
+        guard let device = device, let previous = status else { return nil }
+        
+        let sampleRateManager = SampleRateManager()
+        let rate = (try? sampleRateManager.getCurrentSampleRate(device: device)) ?? previous.device.sampleRate
+        let physical = sampleRateManager.getStreamPhysicalFormat(device.id)
+        let wireDepth = physical.flatMap { $0.mBitsPerChannel > 0 ? Int($0.mBitsPerChannel) : nil } ?? previous.device.bitDepth
+        
+        // Another process can take exclusive mode away; then there is nothing to release
+        let holdsExclusive = exclusiveMode && DeviceMonitor.hogModeOwner(device.id) == getpid()
+        if exclusiveMode && !holdsExclusive {
+            Log.renderer.warning("Exclusive mode was lost on \(device.name)")
+            exclusiveMode = false
+        }
+        
+        let refreshed = PlaybackStatus.evaluate(
+            source: previous.source,
+            stream: previous.stream,
+            device: .init(sampleRate: rate, bitDepth: wireDepth),
+            isExclusive: holdsExclusive,
+            isBuiltInOutput: device.isBuiltIn,
+            deviceVolume: DeviceVolume.scalar(of: device.id, channels: fileFormat.mChannelsPerFrame),
+            isMuted: DeviceVolume.isMuted(device.id)
+        )
+        if refreshed.summary != previous.summary || refreshed.notes != previous.notes {
+            Log.renderer.info("Playback status changed: \(refreshed.summary)")
+        }
+        status = refreshed
+        return refreshed
+    }
+    
+    /// Stops playback and releases the output unit, the file and exclusive mode now,
+    /// rather than when the renderer is deallocated.
+    public func close() {
+        cleanup()
+    }
+    
     public func start() throws {
         guard let audioUnit = audioUnit else {
             throw BitPerfectError.operationFailed("AudioUnit not initialized")

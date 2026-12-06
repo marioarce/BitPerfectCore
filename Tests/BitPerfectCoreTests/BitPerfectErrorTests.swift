@@ -7,6 +7,7 @@ final class BitPerfectErrorTests: XCTestCase {
         let errors: [(BitPerfectError, String)] = [
             (.deviceNotFound, "Audio device not found"),
             (.deviceNotAvailable, "Audio device is not available"),
+            (.deviceDisconnected(name: "CXA81"), "Output disconnected: CXA81"),
             (.deviceNotConfigurable, "Audio device cannot be configured"),
             (.unsupportedFormat, "Audio format is not supported"),
             (.exclusiveModeUnavailable, "Exclusive mode is not available for this device"),

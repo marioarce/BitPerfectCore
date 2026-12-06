@@ -19,7 +19,7 @@ final class SampleRateManagerTests: XCTestCase {
     }
     
     func testGetCurrentSampleRate() throws {
-        let device = try deviceManager.defaultOutputDevice()
+        let device = try requireDefaultOutputDevice(deviceManager)
         let sampleRate = try sampleRateManager.getCurrentSampleRate(device: device)
         
         XCTAssertGreaterThan(sampleRate, 0, "Sample rate should be greater than 0")
@@ -33,7 +33,7 @@ final class SampleRateManagerTests: XCTestCase {
     }
     
     func testGetAvailableSampleRates() throws {
-        let device = try deviceManager.defaultOutputDevice()
+        let device = try requireDefaultOutputDevice(deviceManager)
         let sampleRates = try sampleRateManager.getAvailableSampleRates(device: device)
         
         XCTAssertFalse(sampleRates.isEmpty, "Should have at least one available sample rate")
@@ -41,7 +41,7 @@ final class SampleRateManagerTests: XCTestCase {
     }
     
     func testValidateCompatibility() throws {
-        let device = try deviceManager.defaultOutputDevice()
+        let device = try requireDefaultOutputDevice(deviceManager)
         
         if device.supportedSampleRates.contains(44100) {
             XCTAssertTrue(sampleRateManager.validateCompatibility(device: device, sampleRate: 44100))

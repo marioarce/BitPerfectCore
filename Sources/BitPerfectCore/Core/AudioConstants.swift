@@ -103,6 +103,14 @@ public enum AudioConstants {
     /// instead of going to the previous track.
     public static let previousTrackRestartThreshold: TimeInterval = 3.0
 
+    /// How long a pause keeps the output in exclusive mode before releasing it, so other
+    /// apps and system sounds can play (seconds). Resuming takes the output back.
+    public static let exclusiveReleaseDelay: TimeInterval = 60
+
+    /// How often the engine checks whether the track has played to the end (seconds).
+    /// The render thread cannot call out, so the engine polls a flag it sets.
+    public static let endOfTrackPollInterval: TimeInterval = 0.1
+
     // MARK: - CoreAudio
 
     /// The main (master) element of a CoreAudio object property.

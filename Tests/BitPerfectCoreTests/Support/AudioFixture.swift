@@ -66,9 +66,13 @@ enum AudioFixtureFactory {
         bitDepth: Int,
         channels: Int = 2,
         frames: Int = 8192,
+        silent: Bool = false,
         in directory: URL
     ) throws -> AudioFixture {
-        let samples = self.samples(frames: frames, channels: channels, bitDepth: bitDepth)
+        // Silence is for tests that play through real hardware: noise at full scale is loud
+        let samples = silent
+            ? [Int32](repeating: 0, count: frames * channels)
+            : self.samples(frames: frames, channels: channels, bitDepth: bitDepth)
 
         let fileExtension: String
         let fileType: AudioFileTypeID

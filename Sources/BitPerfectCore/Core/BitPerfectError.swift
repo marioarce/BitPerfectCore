@@ -4,6 +4,8 @@ import Foundation
 public enum BitPerfectError: Error {
     case deviceNotFound
     case deviceNotAvailable
+    /// The output a track was playing on was unplugged, switched off or removed.
+    case deviceDisconnected(name: String)
     case deviceNotConfigurable
     case unsupportedFormat
     case unsupportedSampleRate(requested: Double, supported: [Double])
@@ -24,6 +26,8 @@ extension BitPerfectError: LocalizedError {
             return "Audio device not found"
         case .deviceNotAvailable:
             return "Audio device is not available"
+        case .deviceDisconnected(let name):
+            return "Output disconnected: \(name)"
         case .deviceNotConfigurable:
             return "Audio device cannot be configured"
         case .unsupportedFormat:

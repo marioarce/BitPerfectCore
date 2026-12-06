@@ -1,6 +1,7 @@
 import Foundation
 import BitPerfectCore
 import AVFoundation
+import Combine
 
 @main
 struct BitPerfectCLI {
@@ -190,14 +191,13 @@ struct BitPerfectCLI {
         print("\n▶️  Starting playback...")
         print("Press Ctrl+C to stop\n")
         
-        let semaphore = DispatchSemaphore(value: 0)
-        
+        var started = false
         engine.play(url: url, useExclusiveMode: true) { error in
             if let error = error {
                 print("\n❌ Playback error: \(error.localizedDescription)")
-                semaphore.signal()
                 return
             }
+            started = true
             
             if let status = engine.playbackStatus {
                 print("\(status.isBitPerfect ? "✓" : "⚠️ ") \(status.summary)")
@@ -211,15 +211,27 @@ struct BitPerfectCLI {
             } else {
                 print("⚠️  Shared mode (system mixer in the path)")
             }
-            
-            // Wait for playback to complete
-            Thread.sleep(forTimeInterval: metadata.duration)
-            
-            print("\n✓ Playback complete")
-            semaphore.signal()
         }
+        guard started else { return }
         
-        semaphore.wait()
+        // The engine reports on the main queue, so run it until the track ends or fails
+        var done = false
+        let stateObserver = engine.statePublisher.sink { state in
+            if state == .finished {
+                print("\n✓ Playback complete")
+                done = true
+            }
+        }
+        let errorObserver = engine.errorPublisher.sink { error in
+            print("\n❌ \(error.localizedDescription)")
+            done = true
+        }
+        while !done {
+            _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.25))
+        }
+        stateObserver.cancel()
+        errorObserver.cancel()
+        engine.stop()
     }
     
     static func formatDuration(_ seconds: Double) -> String {
