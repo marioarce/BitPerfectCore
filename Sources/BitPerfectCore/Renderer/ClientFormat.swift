@@ -70,4 +70,36 @@ public enum ClientFormat {
         )
         return (format, source)
     }
+
+    /// Whether a file can follow another one in the same output stream, with no gap.
+    ///
+    /// It can when both files read into the same kind of samples: the same sample rate,
+    /// channel count and bit depth, both integer or both float. The output then needs no
+    /// change, and the next file is read in exactly the format the current one is played
+    /// in (byte order and packing are converted without loss). Anything else, for
+    /// example 44.1 kHz followed by 96 kHz, or 16-bit followed by 24-bit, needs the
+    /// output reconfigured between the two files.
+    ///
+    /// - Parameters:
+    ///   - next: The data format of the file to follow (`kExtAudioFileProperty_FileDataFormat`).
+    ///   - nextMetadataBitDepth: Its bit depth as reported by the decoder, if any.
+    ///   - current: The data format of the file playing now.
+    ///   - currentMetadataBitDepth: Its bit depth as reported by the decoder, if any.
+    public static func canFollow(
+        _ next: AudioStreamBasicDescription,
+        nextMetadataBitDepth: Int? = nil,
+        current: AudioStreamBasicDescription,
+        currentMetadataBitDepth: Int? = nil
+    ) -> Bool {
+        let nextFormat = make(fileFormat: next, metadataBitDepth: nextMetadataBitDepth).format
+        let currentFormat = make(fileFormat: current, metadataBitDepth: currentMetadataBitDepth).format
+        return RatePolicy.ratesMatch(nextFormat.mSampleRate, currentFormat.mSampleRate)
+            && nextFormat.mChannelsPerFrame == currentFormat.mChannelsPerFrame
+            && nextFormat.mBitsPerChannel == currentFormat.mBitsPerChannel
+            && isFloat(nextFormat) == isFloat(currentFormat)
+    }
+
+    private static func isFloat(_ format: AudioStreamBasicDescription) -> Bool {
+        format.mFormatFlags & kAudioFormatFlagIsFloat != 0
+    }
 }

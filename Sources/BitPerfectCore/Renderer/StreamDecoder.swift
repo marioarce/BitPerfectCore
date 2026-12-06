@@ -8,19 +8,38 @@ import AudioToolbox
 /// conversion all happen here, never on the real-time thread. The ring buffer holds
 /// a few seconds of audio, which also covers slow reads of cloud-synced files.
 ///
-/// Threading: `prefill`, `start`, `stop` and `isRunning` are called from one control
-/// thread. The file must not be touched elsewhere while the decoder runs.
+/// Gapless playback: a second file can be queued. When the current file ends, the
+/// decoder goes on with the queued one in the same buffer, so its first frame follows
+/// the last frame of the current file with nothing in between. The queued file must
+/// have its client format set to the same format.
+///
+/// Frames are counted in one sequence across files (the stream). `joinFrame` tells
+/// where in that sequence the queued file starts, once the decoder has moved on to it.
+///
+/// Threading: `prefill`, `start`, `stop`, `queue`, `reposition` and `isRunning` are
+/// called from one control thread; `queue` and `reposition` only while the decoder
+/// thread is stopped. The files must not be touched elsewhere while the decoder runs.
 final class StreamDecoder: @unchecked Sendable {
 
     /// Frames decoded per `ExtAudioFileRead` call.
     static let chunkFrames = 4096
 
-    private let file: ExtAudioFileRef
+    private var file: ExtAudioFileRef
+    private var queued: ExtAudioFileRef?
     private let ring: RingBuffer
     private let bytesPerFrame: Int
     private let channels: UInt32
-    /// Set to 1 once the file has no more frames (or a read failed).
+    /// Set to 1 once the file has no more frames (or a read failed) and nothing is
+    /// queued after it.
     let endOfStream: AtomicInt64
+    /// The stream frame where the queued file starts, set when the decoder moves on to
+    /// it; -1 until then. The control thread may set it back to -1 once it has handled
+    /// the change: the decoder only writes it when it takes a queued file, and a file
+    /// can only be queued while the decoder thread is stopped.
+    let joinFrame = AtomicInt64(-1)
+    /// Frames written to the ring so far, in the stream's sequence. Only the decoder
+    /// thread changes it while running.
+    private var framesWritten: Int64
     private let stopRequested = AtomicInt64(0)
     private let scratch: UnsafeMutableRawPointer
     private var thread: Thread?
@@ -34,13 +53,15 @@ final class StreamDecoder: @unchecked Sendable {
     ///   - file: An open file with its client format already set.
     ///   - format: That client format (packed, interleaved PCM).
     ///   - ring: The buffer to fill; its capacity must be a whole number of frames.
-    ///   - endOfStream: Set to 1 when the file is fully decoded.
-    init(file: ExtAudioFileRef, format: AudioStreamBasicDescription, ring: RingBuffer, endOfStream: AtomicInt64) {
+    ///   - endOfStream: Set to 1 when the file is fully decoded and nothing follows it.
+    ///   - startFrame: The stream frame of the file's current read position.
+    init(file: ExtAudioFileRef, format: AudioStreamBasicDescription, ring: RingBuffer, endOfStream: AtomicInt64, startFrame: Int64 = 0) {
         self.file = file
         self.ring = ring
         self.bytesPerFrame = Int(format.mBytesPerFrame)
         self.channels = format.mChannelsPerFrame
         self.endOfStream = endOfStream
+        self.framesWritten = startFrame
         self.scratch = UnsafeMutableRawPointer.allocate(
             byteCount: Self.chunkFrames * Int(format.mBytesPerFrame),
             alignment: 16
@@ -56,11 +77,44 @@ final class StreamDecoder: @unchecked Sendable {
         thread != nil
     }
 
+    /// True once the decoder has moved on to the queued file.
+    var hasJoinedQueuedFile: Bool {
+        joinFrame.value >= 0
+    }
+
     /// Decodes up to `frames` frames on the calling thread, so the first render callback
     /// has audio; the decoder thread fills the rest. Only while that thread is stopped.
     func prefill(frames: Int = .max) {
         precondition(thread == nil, "prefill while the decoder thread runs")
         decodeWhileThereIsRoom(limit: frames)
+    }
+
+    /// Queues `next` to be decoded right after the current file, replacing any file
+    /// queued before; nil clears it. Only while the decoder thread is stopped, and only
+    /// before the decoder has moved on to a queued file (after that, the caller
+    /// repositions instead).
+    ///
+    /// If the current file was already fully decoded, decoding resumes with `next`.
+    func queue(_ next: ExtAudioFileRef?) {
+        precondition(thread == nil, "queue while the decoder thread runs")
+        precondition(!hasJoinedQueuedFile, "queue after the decoder moved on to the queued file")
+        queued = next
+        if next != nil && endOfStream.value == 1 {
+            endOfStream.value = 0
+        }
+    }
+
+    /// Makes `file` the file being decoded, from its current read position, which is
+    /// `streamFrame` in the stream's sequence, and queues `next` after it. A seek uses
+    /// it after emptying the ring buffer. Only while the decoder thread is stopped.
+    func reposition(file: ExtAudioFileRef, streamFrame: Int64, next: ExtAudioFileRef?) {
+        precondition(thread == nil, "reposition while the decoder thread runs")
+        self.file = file
+        queued = next
+        framesWritten = streamFrame
+        joinFrame.value = -1
+        readError = noErr
+        endOfStream.value = 0
     }
 
     /// Starts the decoder thread.
@@ -93,15 +147,16 @@ final class StreamDecoder: @unchecked Sendable {
         while stopRequested.value == 0 {
             let decoded = decodeWhileThereIsRoom()
             if decoded == 0 {
-                // The buffer is full or the file is done: check again shortly. The render
-                // thread never signals (that would not be real-time safe), so this polls.
+                // The buffer is full or the stream is done: check again shortly. The
+                // render thread never signals (that would not be real-time safe), so
+                // this polls.
                 _ = wake.wait(timeout: .now() + .milliseconds(10))
             }
         }
         exited.signal()
     }
 
-    /// Decodes until the buffer is full, the file ends or `limit` frames are decoded.
+    /// Decodes until the buffer is full, the stream ends or `limit` frames are decoded.
     /// Returns the frames decoded.
     @discardableResult
     private func decodeWhileThereIsRoom(limit: Int = .max) -> Int {
@@ -111,7 +166,6 @@ final class StreamDecoder: @unchecked Sendable {
             guard roomFrames > 0 else { break }
 
             var frames = UInt32(min(roomFrames, Self.chunkFrames))
-            // Filled field by field: this module has its own type named AudioBuffer
             var bufferList = AudioBufferList()
             bufferList.mNumberBuffers = 1
             bufferList.mBuffers.mNumberChannels = channels
@@ -121,17 +175,32 @@ final class StreamDecoder: @unchecked Sendable {
             if status != noErr {
                 readError = status
                 Log.renderer.error("Decoding stopped, ExtAudioFileRead failed: \(status)")
-                endOfStream.value = 1
-                break
+                frames = 0
             }
             if frames == 0 {
+                // End of this file: go on with the queued one, if any
+                if moveOnToQueuedFile() {
+                    continue
+                }
                 endOfStream.value = 1
                 break
             }
             // The room was checked above and only this thread writes, so it all fits.
             ring.write(scratch, count: Int(frames) * bytesPerFrame)
             total += Int(frames)
+            framesWritten += Int64(frames)
         }
         return total
+    }
+
+    /// Continues with the queued file. Returns false when nothing is queued.
+    private func moveOnToQueuedFile() -> Bool {
+        guard let next = queued else { return false }
+        file = next
+        queued = nil
+        // Stored last: once the control thread sees it, this thread no longer reads
+        // the previous file, so that file can be closed
+        joinFrame.value = framesWritten
+        return true
     }
 }

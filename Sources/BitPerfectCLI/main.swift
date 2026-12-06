@@ -80,7 +80,7 @@ struct BitPerfectCLI {
             info <device>              Show detailed device information
             test-samplerate <rate>     Test sample rate configuration
             play <file>                Play an audio file
-            playlist <files...>        Play multiple files with gapless transitions
+            playlist <files...>        Play files in order, gapless when they share a format
             default                    Show default output device
             help                       Show this help message
             version                    Show version information
@@ -243,11 +243,12 @@ struct BitPerfectCLI {
     static func playPlaylist(_ filePaths: [String]) {
         print("🎵 Playing Playlist\n")
         
-        var tracks: [Track] = []
+        var urls: [URL] = []
+        var totalDuration: TimeInterval = 0
         let detector = FormatDetector()
         
         print("Loading tracks...")
-        for (index, path) in filePaths.enumerated() {
+        for path in filePaths {
             let url = URL(fileURLWithPath: path)
             
             guard FileManager.default.fileExists(atPath: path) else {
@@ -256,56 +257,93 @@ struct BitPerfectCLI {
             }
             
             let format = detector.detectFormat(url: url)
-            
-            guard detector.isSupported(format: format) else {
+            guard detector.isSupported(format: format), let decoder = detector.decoder(for: format) else {
                 print("⚠️  Skipping: Unsupported format - \(url.lastPathComponent)")
                 continue
             }
             
-            guard let decoder = detector.decoder(for: format) else {
-                print("⚠️  Skipping: No decoder - \(url.lastPathComponent)")
-                continue
-            }
-            
-            let metadata: AudioMetadata
             do {
-                metadata = try decoder.metadata(from: url)
-                let track = Track(url: url, metadata: metadata)
-                tracks.append(track)
-                print("  \(index + 1). \(track.title) [\(metadata.format)] (\(formatDuration(metadata.duration)))")
+                let metadata = try decoder.metadata(from: url)
+                let depth = metadata.bitDepth > 0 ? "\(metadata.bitDepth)-bit" : "unknown depth"
+                urls.append(url)
+                totalDuration += metadata.duration
+                print("  \(urls.count). \(metadata.title ?? url.deletingPathExtension().lastPathComponent) [\(metadata.format), \(depth), \(formatSampleRate(metadata.sampleRate))] (\(formatDuration(metadata.duration)))")
             } catch {
                 print("⚠️  Skipping: Failed to load - \(url.lastPathComponent)")
             }
         }
         
-        guard !tracks.isEmpty else {
+        guard !urls.isEmpty else {
             print("\n❌ No valid tracks to play")
             return
         }
         
-        print("\n📋 Playlist: \(tracks.count) tracks")
-        print("Total Duration: \(formatDuration(tracks.reduce(0) { $0 + $1.duration }))")
-        
-        let manager = AudioDeviceManager()
-        let device: AudioDevice
-        do {
-            device = try manager.defaultOutputDevice()
-        } catch {
-            print("\n❌ Error: \(error.localizedDescription)")
-            return
-        }
-        
-        print("\nUsing Device: \(device.name)")
-        print("Manufacturer: \(device.manufacturer)")
-        
-        let engine = GaplessEngine()
-        engine.loadTracks(tracks)
-        
-        print("\n▶️  Starting gapless playback...")
+        print("\n📋 Playlist: \(urls.count) tracks")
+        print("Total Duration: \(formatDuration(totalDuration))")
+        print("Tracks of the same format follow each other with no gap; a change of format reconfigures the output between tracks.")
+        print("\n▶️  Starting playback...")
         print("Press Ctrl+C to stop\n")
         
-        print("⚠️  Gapless playback requires async/await (macOS 11+)")
-        print("This feature is not available on macOS 10.15 Catalina")
+        let engine = BitPerfectEngine()
+        var index = 0
+        var done = false
+        
+        // Each time a track starts, report it and set the one after it
+        let trackObserver = engine.trackChangePublisher.sink { change in
+            let how: String
+            switch change.transition {
+            case .started:
+                index = 0
+                how = ""
+            case .gapless:
+                index += 1
+                how = " (no gap)"
+            case .reconfigured:
+                index += 1
+                how = " (output reconfigured for its format)"
+            }
+            print("▶️  \(index + 1)/\(urls.count): \(change.url.lastPathComponent)\(how)")
+            if let status = engine.playbackStatus {
+                print("   \(status.isBitPerfect ? "✓" : "⚠️ ") \(status.summary)")
+                for note in status.notes {
+                    print("   Note: \(note)")
+                }
+            }
+            let following = index + 1 < urls.count ? urls[index + 1] : nil
+            do {
+                try engine.setNextTrack(url: following)
+            } catch {
+                print("⚠️  Cannot queue \(following?.lastPathComponent ?? "the next track"): \(error.localizedDescription)")
+            }
+        }
+        let stateObserver = engine.statePublisher.sink { state in
+            if state == .finished {
+                print("\n✓ Playlist complete")
+                done = true
+            }
+        }
+        let errorObserver = engine.errorPublisher.sink { error in
+            print("\n❌ \(error.localizedDescription)")
+            done = true
+        }
+        
+        var started = false
+        engine.play(url: urls[0], useExclusiveMode: true) { error in
+            if let error = error {
+                print("\n❌ Playback error: \(error.localizedDescription)")
+            } else {
+                started = true
+            }
+        }
+        
+        // The engine reports on the main queue, so run it until the last track ends or fails
+        while started && !done {
+            _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.25))
+        }
+        trackObserver.cancel()
+        stateObserver.cancel()
+        errorObserver.cancel()
+        engine.stop()
     }
     
     static func listDevices() throws {

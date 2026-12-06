@@ -13,7 +13,7 @@ struct RenderContext {
     let framesPlayed: OpaquePointer
     /// `bp_atomic_int64 *`: callbacks that found the buffer short before the end.
     let underruns: OpaquePointer
-    /// `bp_atomic_int64 *`: 1 once the decoder reached the end of the file.
+    /// `bp_atomic_int64 *`: 1 once the decoder reached the end of the last file.
     let endOfStream: OpaquePointer
     let bytesPerFrame: UInt32
 }
@@ -28,8 +28,13 @@ struct RenderContext {
 /// buffer, and the render callback only copies from that buffer. No disk access,
 /// decoding, lock or allocation happens on the audio thread.
 ///
-/// Threading: `initialize`, `start`, `stop`, `seek` and the properties are called from
-/// one control thread (the engine's). `currentPosition` may be read from any thread.
+/// Gapless playback: `queueNext(url:metadata:)` queues a file that reads into the same
+/// samples as the current one. The decoder continues into it in the same buffer, so it
+/// follows with no gap, and `advanceIfNextStarted()` makes it the current file once it
+/// is heard.
+///
+/// Threading: `initialize`, `start`, `stop`, `seek`, `queueNext`, `advanceIfNextStarted`
+/// and the properties are called from one control thread (the engine's).
 public final class AudioUnitRenderer {
     
     // Device capability cache for this session (legacy, to be migrated to DeviceProfileManager).
@@ -44,17 +49,21 @@ public final class AudioUnitRenderer {
     
     private var audioUnit: AudioUnit?
     private var device: AudioDevice?
-    private var extAudioFile: ExtAudioFileRef?
+    /// The file playing now.
+    private var current: OpenAudioFile?
+    /// The file queued to follow it with no gap, if any.
+    private var next: OpenAudioFile?
+    private var nextMetadata: AudioMetadata?
+    /// The client (playback) format, shared by the current and the queued file. Its rate
+    /// differs from the file's own rate when the stream is resampled.
     private var fileFormat: AudioStreamBasicDescription
-    /// The file's own sample rate. `fileFormat` holds the client (playback) format,
-    /// whose rate differs when the stream is resampled.
-    private var sourceSampleRate: Double = 0
     private var isRunning = false
     private var exclusiveMode = false
-    private var totalFrames: Int64 = 0
-    private var fileURL: URL?
     private var metadata: AudioMetadata?
     private var useExclusiveMode: Bool = true
+    /// The stream frame where the current file starts. Frames are counted in one
+    /// sequence across the files of a gapless run.
+    private var trackStartFrame: Int64 = 0
     
     // Playback pipeline: decoder thread → ring buffer → render callback
     private var ring: RingBuffer?
@@ -78,8 +87,24 @@ public final class AudioUnitRenderer {
         exclusiveMode
     }
     
+    /// The position in the current file. Right after a gapless join, until
+    /// `advanceIfNextStarted()` notices it, it stays at the end of the current file.
     public var currentPosition: TimeInterval {
-        Double(framesPlayed.value) / fileFormat.mSampleRate
+        var frames = max(framesPlayed.value - trackStartFrame, 0)
+        if let current = current, current.clientFrames > 0 {
+            frames = min(frames, current.clientFrames)
+        }
+        return Double(frames) / fileFormat.mSampleRate
+    }
+
+    /// The file playing now.
+    public var currentURL: URL? {
+        current?.url
+    }
+
+    /// The file queued to follow the current one with no gap, if any.
+    public var queuedURL: URL? {
+        next?.url
     }
     
     /// True once every frame of the file has been handed to the output.
@@ -93,9 +118,10 @@ public final class AudioUnitRenderer {
         underruns.value
     }
     
+    /// The length of the current file.
     public var duration: TimeInterval {
-        guard totalFrames > 0 else { return 0 }
-        return Double(totalFrames) / fileFormat.mSampleRate
+        guard let current = current, current.clientFrames > 0 else { return 0 }
+        return Double(current.clientFrames) / fileFormat.mSampleRate
     }
     
     public init() {
@@ -146,7 +172,6 @@ public final class AudioUnitRenderer {
     
     private func configure(device: AudioDevice, fileURL: URL, metadata: AudioMetadata?, useExclusiveMode: Bool, targetSampleRate: Double?) throws {
         self.device = device
-        self.fileURL = fileURL
         self.metadata = metadata
         self.useExclusiveMode = useExclusiveMode
         self.status = nil
@@ -175,28 +200,11 @@ public final class AudioUnitRenderer {
         Log.renderer.debug("Supported rates: \(device.supportedSampleRates.map { "\($0)Hz" }.joined(separator: ", "))")
         Log.renderer.debug("Supported depths: \(device.supportedBitDepths.map { "\($0)-bit" }.joined(separator: ", "))")
         
-        // Open audio file with ExtAudioFile API
-        var audioFile: ExtAudioFileRef?
-        var status = ExtAudioFileOpenURL(fileURL as CFURL, &audioFile)
-        guard status == noErr, let file = audioFile else {
-            throw BitPerfectError.operationFailed("Failed to open audio file: \(status)")
-        }
-        self.extAudioFile = file
-        
-        // Get the file's native format
-        var fileASBD = AudioStreamBasicDescription()
-        var propertySize = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
-        status = ExtAudioFileGetProperty(
-            file,
-            kExtAudioFileProperty_FileDataFormat,
-            &propertySize,
-            &fileASBD
-        )
-        guard status == noErr else {
-            throw BitPerfectError.operationFailed("Failed to get file format: \(status)")
-        }
-        
-        self.sourceSampleRate = fileASBD.mSampleRate
+        // Open audio file with ExtAudioFile API, and read the file's native format
+        let file = try OpenAudioFile(url: fileURL)
+        self.current = file
+        let fileASBD = file.dataFormat
+
         Log.renderer.info("File format: \(fileASBD.mSampleRate)Hz, \(fileASBD.mBitsPerChannel)-bit, \(fileASBD.mChannelsPerFrame)ch")
         Log.renderer.debug("Format ID: \(fileASBD.mFormatID) | Flags: \(fileASBD.mFormatFlags)")
         
@@ -261,41 +269,11 @@ public final class AudioUnitRenderer {
             clientFormat.mSampleRate = finalTargetRate
         }
         
-        // Set client format for ExtAudioFile (with downsampling if applicable)
-        status = ExtAudioFileSetProperty(
-            file,
-            kExtAudioFileProperty_ClientDataFormat,
-            UInt32(MemoryLayout<AudioStreamBasicDescription>.size),
-            &clientFormat
-        )
-        guard status == noErr else {
-            throw BitPerfectError.operationFailed("Failed to set client format: \(status)")
-        }
-        
-        // CRITICAL: Get total frames AFTER setting client format
-        // When downsampling, ExtAudioFile adjusts the frame count to match the client rate
-        var frameLength: Int64 = 0
-        propertySize = UInt32(MemoryLayout<Int64>.size)
-        status = ExtAudioFileGetProperty(
-            file,
-            kExtAudioFileProperty_FileLengthFrames,
-            &propertySize,
-            &frameLength
-        )
-        guard status == noErr else {
-            throw BitPerfectError.operationFailed("Failed to get file length: \(status)")
-        }
-        
-        // If downsampling, adjust frame count to match client sample rate
-        // This handles both explicit targetSampleRate and DeviceCapabilityHelper limitations
-        if clientFormat.mSampleRate != fileASBD.mSampleRate {
-            let ratio = clientFormat.mSampleRate / fileASBD.mSampleRate
-            frameLength = Int64(Double(frameLength) * ratio)
-            Log.renderer.debug("Adjusted frame count for downsampling: \(frameLength) frames")
-        }
-        
-        self.totalFrames = frameLength
-        
+        // Set client format for ExtAudioFile (with downsampling if applicable). The
+        // length is read after it, in client frames.
+        try file.setClientFormat(clientFormat)
+        let frameLength = file.clientFrames
+
         Log.renderer.info("File length: \(frameLength) frames (\(Double(frameLength) / clientFormat.mSampleRate) seconds)")
         
         // Set device physical format to match file format (sample rate + bit depth + channels)
@@ -343,29 +321,21 @@ public final class AudioUnitRenderer {
             clientFormat.mBytesPerPacket = clientFormat.mBytesPerFrame
             
             // Re-set ExtAudioFile client format with corrected bit depth
-            status = ExtAudioFileSetProperty(
-                file,
-                kExtAudioFileProperty_ClientDataFormat,
-                UInt32(MemoryLayout<AudioStreamBasicDescription>.size),
-                &clientFormat
-            )
-            guard status == noErr else {
-                throw BitPerfectError.operationFailed("Failed to update client format with device bit depth: \(status)")
-            }
-            
+            try file.setClientFormat(clientFormat)
+
             Log.renderer.debug("ExtAudioFile client format updated to match device")
         }
-        
+
         // When the output forces resampling, use the converter's highest quality
         if !RatePolicy.ratesMatch(clientFormat.mSampleRate, fileASBD.mSampleRate) {
-            applyMaximumConverterQuality(to: file)
+            applyMaximumConverterQuality(to: file.ref)
         }
-        
+
         // Update fileFormat to match the actual format we're using
         self.fileFormat = clientFormat
-        
+
         // The decoder thread and ring buffer the render callback reads from
-        try preparePipeline(file: file, format: clientFormat)
+        try preparePipeline(file: file.ref, format: clientFormat)
         
         // Enable exclusive mode for bit-perfect playback
         if useExclusiveMode {
@@ -560,7 +530,8 @@ public final class AudioUnitRenderer {
         framesPlayed.value = 0
         underruns.value = 0
         endOfStream.value = 0
-        
+        trackStartFrame = 0
+
         let context = UnsafeMutablePointer<RenderContext>.allocate(capacity: 1)
         context.initialize(to: RenderContext(
             ring: ring.handle,
@@ -707,6 +678,13 @@ public final class AudioUnitRenderer {
     /// the device reports a change during playback, so the status stays true.
     @discardableResult
     public func refreshStatus() -> PlaybackStatus? {
+        refreshStatus(source: nil)
+    }
+    
+    /// Like `refreshStatus()`, with the source format of a new current file when the
+    /// file changed.
+    @discardableResult
+    private func refreshStatus(source: PlaybackStatus.Format?) -> PlaybackStatus? {
         guard let device = device, let previous = status else { return nil }
         
         let sampleRateManager = SampleRateManager()
@@ -722,7 +700,7 @@ public final class AudioUnitRenderer {
         }
         
         let refreshed = PlaybackStatus.evaluate(
-            source: previous.source,
+            source: source ?? previous.source,
             stream: previous.stream,
             device: .init(sampleRate: rate, bitDepth: wireDepth),
             isExclusive: holdsExclusive,
@@ -735,6 +713,110 @@ public final class AudioUnitRenderer {
         }
         status = refreshed
         return refreshed
+    }
+    
+    // MARK: - Gapless
+    
+    /// Queues a file to play right after the current one, with no gap, replacing any
+    /// file queued before.
+    ///
+    /// The file is queued only when it reads into the same samples as the current one
+    /// (`ClientFormat.canFollow`): the output then needs no change, and the file is read
+    /// in the format the output is already playing. Otherwise nothing is queued and it
+    /// returns false: the caller starts the file once the current one has ended, after
+    /// reconfiguring the output.
+    ///
+    /// When the current file has already been decoded to its end, a file queued before
+    /// is already in the buffer: replacing it decodes again from the current position,
+    /// which is heard like a seek.
+    @discardableResult
+    public func queueNext(url: URL, metadata: AudioMetadata? = nil) throws -> Bool {
+        guard let current = current, decoder != nil else {
+            throw BitPerfectError.operationFailed("No file is playing")
+        }
+        
+        let file = try OpenAudioFile(url: url)
+        guard ClientFormat.canFollow(
+            file.dataFormat,
+            nextMetadataBitDepth: metadata?.bitDepth,
+            current: current.dataFormat,
+            currentMetadataBitDepth: self.metadata?.bitDepth
+        ) else {
+            Log.renderer.info("\(url.lastPathComponent) (\(file.formatDescription)) cannot follow \(current.url.lastPathComponent) (\(current.formatDescription)) without reconfiguring the output")
+            return false
+        }
+        
+        // Read it in exactly the format the output is playing
+        try file.setClientFormat(fileFormat)
+        if !RatePolicy.ratesMatch(fileFormat.mSampleRate, file.dataFormat.mSampleRate) {
+            applyMaximumConverterQuality(to: file.ref)
+        }
+        
+        replaceNext(with: file, metadata: metadata)
+        Log.renderer.info("Queued to follow without a gap: \(url.lastPathComponent)")
+        return true
+    }
+    
+    /// Drops the file queued to follow the current one, if any.
+    public func clearNext() {
+        guard next != nil else { return }
+        replaceNext(with: nil, metadata: nil)
+        Log.renderer.info("Cleared the queued file")
+    }
+    
+    private func replaceNext(with file: OpenAudioFile?, metadata: AudioMetadata?) {
+        guard let decoder = decoder else { return }
+        let wasDecoding = decoder.isRunning
+        // Stopped first: the decoder only moves on to a queued file while it runs
+        decoder.stop()
+        
+        if decoder.hasJoinedQueuedFile {
+            // The buffer already holds the start of the file queued before: decode again
+            // from the current position, with the new file queued. The seek restarts the
+            // decoder if the output is running; otherwise the next start does.
+            let position = currentPosition
+            next = file
+            nextMetadata = metadata
+            do {
+                try seek(to: position)
+            } catch {
+                Log.renderer.error("Could not refill the buffer after changing the queued file: \(error.localizedDescription)")
+            }
+            return
+        }
+        
+        decoder.queue(file?.ref)
+        // Replaced after the decoder let go of it, so closing the old file is safe
+        next = file
+        nextMetadata = metadata
+        if wasDecoding {
+            decoder.start()
+        }
+    }
+    
+    /// Makes the queued file the current one once it is heard (the output has taken its
+    /// first frame), and returns true then. Call it regularly while playing; the render
+    /// thread cannot call out.
+    @discardableResult
+    public func advanceIfNextStarted() -> Bool {
+        guard let decoder = decoder, let following = next else { return false }
+        let join = decoder.joinFrame.value
+        guard join >= 0, framesPlayed.value >= join else { return false }
+        
+        // The decoder has moved on, so the finished file is no longer read and closes here
+        current = following
+        metadata = nextMetadata
+        next = nil
+        nextMetadata = nil
+        trackStartFrame = join
+        decoder.joinFrame.value = -1
+        
+        refreshStatus(source: .init(
+            sampleRate: following.dataFormat.mSampleRate,
+            bitDepth: PlaybackStatus.sourceBitDepth(of: following.dataFormat)
+        ))
+        Log.renderer.info("Now playing, with no gap: \(following.url.lastPathComponent) (\(status?.summary ?? "status unknown"))")
+        return true
     }
     
     /// Stops playback and releases the output unit, the file and exclusive mode now,
@@ -798,15 +880,16 @@ public final class AudioUnitRenderer {
         
         disableExclusiveMode()
         
-        if let file = extAudioFile {
-            ExtAudioFileDispose(file)
-            self.extAudioFile = nil
-        }
+        // Closed last: the decoder that read them is gone
+        next = nil
+        nextMetadata = nil
+        current = nil
+        trackStartFrame = 0
     }
     
-    /// Seek to a specific time position
+    /// Seeks to a position in the current file. A file queued to follow it stays queued.
     public func seek(to time: TimeInterval) throws {
-        guard let file = extAudioFile else {
+        guard let current = current else {
             throw BitPerfectError.operationFailed("Audio file not open")
         }
         
@@ -814,10 +897,11 @@ public final class AudioUnitRenderer {
         let targetFrame = Int64(time * fileFormat.mSampleRate)
         
         // Clamp to valid range
-        let clampedFrame = max(0, min(targetFrame, totalFrames))
+        let clampedFrame = max(0, min(targetFrame, current.clientFrames))
         
         // ExtAudioFileSeek takes a position in the file's own frames, while the position
-        // and totalFrames count client (playback) frames, which differ when resampling.
+        // and the length count client (playback) frames, which differ when resampling.
+        let sourceSampleRate = current.dataFormat.mSampleRate
         let fileFrame: Int64
         if sourceSampleRate > 0, !RatePolicy.ratesMatch(sourceSampleRate, fileFormat.mSampleRate) {
             fileFrame = Int64((Double(clampedFrame) * sourceSampleRate / fileFormat.mSampleRate).rounded())
@@ -831,15 +915,28 @@ public final class AudioUnitRenderer {
         stop()
         decoder?.stop()
         
-        let status = ExtAudioFileSeek(file, fileFrame)
-        guard status == noErr else {
+        do {
+            try current.seek(toFileFrame: fileFrame)
+        } catch {
             // The file did not move: keep playing from where it was
             if wasRunning { try? start() }
-            throw BitPerfectError.operationFailed("Failed to seek: \(status)")
+            throw error
+        }
+        
+        // The decoder may already have read into the queued file: rewind it too
+        if let next = next {
+            do {
+                try next.seek(toFileFrame: 0)
+            } catch {
+                Log.renderer.warning("Could not rewind the queued file, dropping it: \(error.localizedDescription)")
+                self.next = nil
+                nextMetadata = nil
+            }
         }
         
         ring?.reset()
-        endOfStream.value = 0
+        decoder?.reposition(file: current.ref, streamFrame: clampedFrame, next: next?.ref)
+        trackStartFrame = 0
         framesPlayed.value = clampedFrame
         
         if wasRunning {

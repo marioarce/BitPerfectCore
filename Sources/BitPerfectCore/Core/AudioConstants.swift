@@ -59,23 +59,6 @@ public enum AudioConstants {
     /// Tolerance for sample rate comparison (Hz).
     public static let sampleRateComparisonTolerance: Double = 0.1
 
-    // MARK: - Buffer Configuration
-
-    /// Default device buffer size in frames when query fails.
-    public static let defaultDeviceBufferFrameSize: UInt32 = 512
-
-    /// Default number of pre-allocated buffers in the buffer pool.
-    public static let defaultBufferPoolSize: Int = 8
-
-    /// Buffer duration factor relative to sample rate (100ms of audio).
-    public static let bufferDurationFactor: Double = 0.1
-
-    /// Safety margin for buffer timing to prevent starvation (80% of buffer duration).
-    public static let bufferTimingSafetyFactor: Double = 0.8
-
-    /// Nanoseconds per second, used for sleep timing calculations.
-    public static let nanosecondsPerSecond: UInt64 = 1_000_000_000
-
     // MARK: - Device Configuration
 
     /// Delay after setting device sample rate to allow hardware to settle (seconds).
