@@ -49,7 +49,7 @@ final class ClientFormatTests: XCTestCase {
         let (client, source) = ClientFormat.make(fileFormat: compressedFormat(bitsPerChannel: 0), metadataBitDepth: nil)
 
         XCTAssertEqual(source, .defaultForCompressed)
-        XCTAssertEqual(client.mBitsPerChannel, AudioConstants.defaultCompressedFormatBitDepth)
+        XCTAssertEqual(client.mBitsPerChannel, 32, "an unknown depth is decoded without truncation")
     }
 
     private func compressedFormat(bitsPerChannel: UInt32) -> AudioStreamBasicDescription {
