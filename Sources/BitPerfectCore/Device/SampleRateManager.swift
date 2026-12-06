@@ -256,4 +256,110 @@ public final class SampleRateManager {
             return format
         }
     }
+
+    // MARK: - Physical Stream Format
+
+    /// Sets the physical format of the device's first output stream: the bit depth and
+    /// rate the samples have on the wire. Best effort: returns the physical format read
+    /// back from the stream (which may differ from the request), or nil when the device
+    /// does not expose it.
+    @discardableResult
+    public func setStreamPhysicalFormat(
+        _ deviceID: AudioDeviceID,
+        sampleRate: Double,
+        bitDepth: UInt32,
+        channels: UInt32
+    ) -> AudioStreamBasicDescription? {
+        guard let streamID = firstOutputStream(of: deviceID) else {
+            Log.sampleRate.warning("No output stream found, physical format left unchanged")
+            return nil
+        }
+
+        let available = availablePhysicalFormats(of: streamID)
+        if var format = PhysicalFormat.choose(from: available, sampleRate: sampleRate, bitDepth: bitDepth, channels: channels) {
+            var address = AudioObjectPropertyAddress(
+                mSelector: kAudioStreamPropertyPhysicalFormat,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: AudioConstants.propertyElementMain
+            )
+            let status = AudioObjectSetPropertyData(
+                streamID,
+                &address,
+                0,
+                nil,
+                UInt32(MemoryLayout<AudioStreamBasicDescription>.size),
+                &format
+            )
+            if status == noErr {
+                Thread.sleep(forTimeInterval: AudioConstants.deviceConfigSettleDelay)
+                Log.sampleRate.info("Requested physical format: \(format.mSampleRate)Hz, \(format.mBitsPerChannel)-bit")
+            } else {
+                Log.sampleRate.warning("Could not set the physical format: \(status)")
+            }
+        } else {
+            Log.sampleRate.warning("No physical format runs at \(sampleRate)Hz, physical format left unchanged")
+        }
+
+        let actual = streamPhysicalFormat(streamID)
+        if let actual = actual {
+            Log.sampleRate.info("Physical format on the wire: \(actual.mSampleRate)Hz, \(actual.mBitsPerChannel)-bit")
+        }
+        return actual
+    }
+
+    /// The physical format of the device's first output stream, if it can be read.
+    public func getStreamPhysicalFormat(_ deviceID: AudioDeviceID) -> AudioStreamBasicDescription? {
+        firstOutputStream(of: deviceID).flatMap(streamPhysicalFormat)
+    }
+
+    private func firstOutputStream(of deviceID: AudioDeviceID) -> AudioStreamID? {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyStreams,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: AudioConstants.propertyElementMain
+        )
+        var dataSize: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(deviceID, &address, 0, nil, &dataSize) == noErr, dataSize > 0 else {
+            return nil
+        }
+        var streams = [AudioStreamID](repeating: 0, count: Int(dataSize) / MemoryLayout<AudioStreamID>.size)
+        guard AudioObjectGetPropertyData(deviceID, &address, 0, nil, &dataSize, &streams) == noErr else {
+            return nil
+        }
+        return streams.first
+    }
+
+    private func availablePhysicalFormats(of streamID: AudioStreamID) -> [AudioStreamRangedDescription] {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioStreamPropertyAvailablePhysicalFormats,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: AudioConstants.propertyElementMain
+        )
+        var dataSize: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(streamID, &address, 0, nil, &dataSize) == noErr, dataSize > 0 else {
+            return []
+        }
+        var formats = [AudioStreamRangedDescription](
+            repeating: AudioStreamRangedDescription(),
+            count: Int(dataSize) / MemoryLayout<AudioStreamRangedDescription>.size
+        )
+        guard AudioObjectGetPropertyData(streamID, &address, 0, nil, &dataSize, &formats) == noErr else {
+            return []
+        }
+        return formats
+    }
+
+    private func streamPhysicalFormat(_ streamID: AudioStreamID) -> AudioStreamBasicDescription? {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioStreamPropertyPhysicalFormat,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: AudioConstants.propertyElementMain
+        )
+        var format = AudioStreamBasicDescription()
+        var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+        guard AudioObjectGetPropertyData(streamID, &address, 0, nil, &size, &format) == noErr else {
+            return nil
+        }
+        return format
+    }
 }
