@@ -52,6 +52,58 @@ final class ClientFormatTests: XCTestCase {
         XCTAssertEqual(client.mBitsPerChannel, 32, "an unknown depth is decoded without truncation")
     }
 
+    // MARK: - Gapless
+
+    func testTheSameFormatInAnotherContainerCanFollow() {
+        var flac24 = compressedFormat(bitsPerChannel: 0)
+        flac24.mFormatID = kAudioFormatFLAC
+        flac24.mFormatFlags = AudioFormatFlags(kAppleLosslessFormatFlag_24BitSourceData)
+        let aiff24 = AudioFixtureFactory.pcmFormat(sampleRate: 96_000, bitDepth: 24, channels: 2, bigEndian: true)
+        let wav24 = AudioFixtureFactory.pcmFormat(sampleRate: 96_000, bitDepth: 24, channels: 2, bigEndian: false)
+
+        XCTAssertTrue(ClientFormat.canFollow(wav24, current: flac24))
+        XCTAssertTrue(ClientFormat.canFollow(aiff24, current: wav24), "byte order is converted without loss")
+    }
+
+    func testAnotherSampleRateCannotFollow() {
+        let wav44 = AudioFixtureFactory.pcmFormat(sampleRate: 44_100, bitDepth: 16, channels: 2, bigEndian: false)
+        let wav96 = AudioFixtureFactory.pcmFormat(sampleRate: 96_000, bitDepth: 16, channels: 2, bigEndian: false)
+
+        XCTAssertFalse(ClientFormat.canFollow(wav96, current: wav44))
+        XCTAssertFalse(ClientFormat.canFollow(wav44, current: wav96), "not even the same family")
+    }
+
+    func testAnotherBitDepthCannotFollow() {
+        let wav16 = AudioFixtureFactory.pcmFormat(sampleRate: 44_100, bitDepth: 16, channels: 2, bigEndian: false)
+        let wav24 = AudioFixtureFactory.pcmFormat(sampleRate: 44_100, bitDepth: 24, channels: 2, bigEndian: false)
+
+        XCTAssertFalse(ClientFormat.canFollow(wav24, current: wav16), "24-bit would be cut to 16")
+        XCTAssertFalse(ClientFormat.canFollow(wav16, current: wav24), "the device would run at a depth the file does not have")
+    }
+
+    func testAnotherChannelCountCannotFollow() {
+        let stereo = AudioFixtureFactory.pcmFormat(sampleRate: 48_000, bitDepth: 24, channels: 2, bigEndian: false)
+        let mono = AudioFixtureFactory.pcmFormat(sampleRate: 48_000, bitDepth: 24, channels: 1, bigEndian: false)
+
+        XCTAssertFalse(ClientFormat.canFollow(mono, current: stereo))
+    }
+
+    func testFloatCannotFollowIntegerOfTheSameWidth() {
+        let integer32 = AudioFixtureFactory.pcmFormat(sampleRate: 48_000, bitDepth: 32, channels: 2, bigEndian: false)
+        var float32 = integer32
+        float32.mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked
+
+        XCTAssertFalse(ClientFormat.canFollow(float32, current: integer32))
+    }
+
+    func testTheMetadataDepthDecidesForACompressedFileWithoutOne() {
+        let unknown = compressedFormat(bitsPerChannel: 0)
+        let wav24 = AudioFixtureFactory.pcmFormat(sampleRate: 96_000, bitDepth: 24, channels: 2, bigEndian: false)
+
+        XCTAssertTrue(ClientFormat.canFollow(unknown, nextMetadataBitDepth: 24, current: wav24))
+        XCTAssertFalse(ClientFormat.canFollow(unknown, nextMetadataBitDepth: 16, current: wav24))
+    }
+
     private func compressedFormat(bitsPerChannel: UInt32) -> AudioStreamBasicDescription {
         var format = AudioStreamBasicDescription()
         format.mFormatID = kAudioFormatAppleLossless
