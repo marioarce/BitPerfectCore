@@ -23,8 +23,13 @@ final class SampleRateManagerTests: XCTestCase {
         let sampleRate = try sampleRateManager.getCurrentSampleRate(device: device)
         
         XCTAssertGreaterThan(sampleRate, 0, "Sample rate should be greater than 0")
-        XCTAssertTrue([44100, 48000, 88200, 96000, 176400, 192000].contains(sampleRate),
-                     "Sample rate should be a common value")
+        // Compare with what the device itself offers: DACs can idle at rates outside the
+        // usual list (the CXA81 idles at 705.6 kHz).
+        let available = try sampleRateManager.getAvailableSampleRates(device: device)
+        XCTAssertTrue(
+            available.contains { abs($0 - sampleRate) < AudioConstants.sampleRateComparisonTolerance },
+            "The current rate \(sampleRate) Hz should be one the device offers: \(available)"
+        )
     }
     
     func testGetAvailableSampleRates() throws {
