@@ -47,6 +47,10 @@ public final class AudioUnitRenderer {
     // Callback for playback failure detection (thread-safe)
     public var onPlaybackFailure: ((String, Double) -> Void)?
     
+    /// What is actually being played compared with the file, set by `initialize`.
+    /// Nil until initialization succeeds.
+    public private(set) var status: PlaybackStatus?
+    
     public var isExclusiveMode: Bool {
         exclusiveMode
     }
@@ -98,6 +102,7 @@ public final class AudioUnitRenderer {
         self.renderCallbackCount = 0  // Reset callback counter
         self.consecutiveSilentBuffers = 0  // Reset silence counter
         self.playbackFailureDetected = false  // Reset failure flag
+        self.status = nil
         
         // Log device information
         Log.renderer.info("Audio device: \(device.name) (\(device.manufacturer))")
@@ -157,7 +162,7 @@ public final class AudioUnitRenderer {
 
         switch bitDepthSource {
         case .fileFormat:
-            Log.renderer.info("Uncompressed PCM - using native format (TRUE bit-perfect)")
+            Log.renderer.info("Uncompressed PCM - using native format")
         case .metadata:
             Log.renderer.debug("Using metadata bit depth: \(clientFormat.mBitsPerChannel)-bit")
         case .fileBitsPerChannel:
@@ -166,7 +171,7 @@ public final class AudioUnitRenderer {
             Log.renderer.warning("Bit depth unknown, defaulting to \(AudioConstants.defaultCompressedFormatBitDepth)-bit for compressed format")
         }
         if bitDepthSource != .fileFormat {
-            Log.renderer.info("Compressed format - decompressing to PCM (TRUE bit-perfect)")
+            Log.renderer.info("Compressed format - decompressing to PCM")
             Log.renderer.debug("Decompressed: \(clientFormat.mSampleRate)Hz, \(clientFormat.mBitsPerChannel)-bit, \(clientFormat.mChannelsPerFrame)ch")
         }
         
@@ -300,6 +305,20 @@ public final class AudioUnitRenderer {
         
         // Setup AudioUnit with native format
         try setupAudioUnit()
+        
+        // Record what is really being played, so the listener can be told the truth
+        let playbackStatus = PlaybackStatus.evaluate(
+            source: .init(sampleRate: fileASBD.mSampleRate, bitDepth: PlaybackStatus.sourceBitDepth(of: fileASBD)),
+            stream: .init(sampleRate: clientFormat.mSampleRate, bitDepth: Int(clientFormat.mBitsPerChannel)),
+            device: .init(
+                sampleRate: verifiedFormat.mSampleRate,
+                bitDepth: actualDeviceFormat.mBitsPerChannel > 0 ? Int(actualDeviceFormat.mBitsPerChannel) : nil
+            ),
+            isExclusive: exclusiveMode,
+            isBuiltInOutput: device.isBuiltIn
+        )
+        self.status = playbackStatus
+        Log.renderer.info("Playback status: \(playbackStatus.summary)")
     }
     
     private func setupAudioUnit() throws {
@@ -412,7 +431,7 @@ public final class AudioUnitRenderer {
             throw BitPerfectError.operationFailed("Failed to initialize AudioUnit: \(status)")
         }
         
-        Log.renderer.info("AudioUnit initialized for TRUE bit-perfect playback")
+        Log.renderer.info("AudioUnit initialized")
     }
     
     /// Render callback - reads audio data directly from ExtAudioFile
@@ -624,7 +643,7 @@ public final class AudioUnitRenderer {
         
         if status == noErr {
             self.exclusiveMode = true
-            Log.renderer.info("Exclusive mode enabled (bit-perfect)")
+            Log.renderer.info("Exclusive mode enabled")
         } else {
             Log.renderer.warning("Could not enable exclusive mode: \(status)")
         }
@@ -701,7 +720,7 @@ public final class AudioUnitRenderer {
         }
         
         isRunning = true
-        Log.renderer.info("AudioUnit playback started (TRUE bit-perfect mode)")
+        Log.renderer.info("AudioUnit playback started: \(self.status?.summary ?? "status unknown")")
     }
     
     public func stop() {
