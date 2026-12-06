@@ -15,6 +15,17 @@ public final class BitPerfectEngine {
     private var playbackSampleRateValue: Double = 0
     
     private let stateSubject = CurrentValueSubject<PlaybackState, Never>(.stopped)
+    private let statusSubject = CurrentValueSubject<PlaybackStatus?, Never>(nil)
+    
+    /// What is actually being played compared with the file. Nil when stopped.
+    public var playbackStatus: PlaybackStatus? {
+        statusSubject.value
+    }
+    
+    /// Publishes the playback status whenever playback starts, falls back or stops.
+    public var playbackStatusPublisher: AnyPublisher<PlaybackStatus?, Never> {
+        statusSubject.eraseToAnyPublisher()
+    }
     
     public var statePublisher: AnyPublisher<PlaybackState, Never> {
         stateSubject.eraseToAnyPublisher()
@@ -171,6 +182,7 @@ public final class BitPerfectEngine {
                 
                 // Update playback sample rate
                 self.playbackSampleRateValue = AudioConstants.spdifFallbackSampleRate
+                self.statusSubject.send(renderer.status?.addingFallback(reason: "playback failed (\(reason)), retried at 48 kHz"))
                 
                 Log.engine.info("Automatic retry successful - playing at 48kHz")
                 Log.engine.debug("Future playback on this device will use 48kHz directly")
@@ -197,6 +209,7 @@ public final class BitPerfectEngine {
             
             isPlaying = true
             stateSubject.send(.playing)
+            statusSubject.send(renderer.status)
             
             completion?(nil)
         } catch let error as BitPerfectError {
@@ -236,6 +249,9 @@ public final class BitPerfectEngine {
                     
                     isPlaying = true
                     stateSubject.send(.playing)
+                    statusSubject.send(renderer.status?.addingFallback(
+                        reason: "device rejected \(PlaybackStatus.formatRate(requested)), using \(PlaybackStatus.formatRate(fallbackRate))"
+                    ))
                     
                     Log.engine.info("Automatic fallback successful - playing at \(fallbackRate)Hz")
                     completion?(nil)
@@ -275,6 +291,7 @@ public final class BitPerfectEngine {
     public func stop() {
         isPlaying = false
         stateSubject.send(.stopped)
+        statusSubject.send(nil)
         
         audioUnitRenderer?.stop()
         audioUnitRenderer = nil
