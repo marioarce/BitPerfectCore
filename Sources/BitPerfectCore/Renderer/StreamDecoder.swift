@@ -76,13 +76,17 @@ final class StreamDecoder: @unchecked Sendable {
         thread.start()
     }
 
-    /// Stops the decoder thread and waits for it to exit.
+    /// Stops the decoder thread and waits for it to exit. The decoder can then be
+    /// prefilled and started again, which is what a seek does.
     func stop() {
         guard thread != nil else { return }
         stopRequested.value = 1
         wake.signal()
         exited.wait()
         thread = nil
+        // Clear the request, or the prefill before the next start would decode nothing
+        // and the first callbacks after a seek would run dry
+        stopRequested.value = 0
     }
 
     private func run() {
