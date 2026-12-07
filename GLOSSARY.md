@@ -35,7 +35,7 @@ Seamless transition between tracks with no silence or interruption, essential fo
 Taking complete control of an audio device, bypassing system audio mixing and processing.
 
 ### Resampling
-Converting audio from one sample rate to another. Avoided in bit-perfect playback as it modifies the audio.
+Converting audio from one sample rate to another. Avoided in bit-perfect playback as it modifies the audio. BitPerfectCore resamples only when the output cannot play the file's rate, and reports it.
 
 ### Buffer
 Temporary memory storage for audio data before playback. Prevents dropouts and glitches.
@@ -64,13 +64,13 @@ Physical or virtual audio hardware (DAC, sound card, etc.).
 Flow of audio data from source to device.
 
 ### IOProc (Input/Output Procedure)
-Callback function that provides audio data to hardware.
+Callback function that provides audio data to hardware. BitPerfectCore uses the AUHAL output unit's render callback instead.
 
 ### Audio Unit
-macOS audio processing plugin. Not used in bit-perfect path.
+macOS audio component. BitPerfectCore uses one, the AUHAL output unit, which sends the samples to the device unchanged. No processing Audio Units are used.
 
 ### Sample Rate Conversion (SRC)
-Resampling performed by the system. Bypassed in bit-perfect mode.
+Resampling. The system mixer does it in shared mode; BitPerfectCore avoids it by setting the device to the file's rate, and does it itself only when the output forces it.
 
 ### Audio Queue
 High-level audio API. Not used by BitPerfectCore (uses HAL instead).
@@ -81,25 +81,28 @@ High-level audio API. Not used by BitPerfectCore (uses HAL instead).
 Core component that orchestrates bit-perfect playback.
 
 ### Audio Renderer
-Component that sends audio directly to hardware.
+`AudioUnitRenderer`: configures the device and the AUHAL output unit, takes exclusive mode, and evaluates the playback status.
+
+### Stream Decoder
+`StreamDecoder`: the thread that reads and decodes the file into the ring buffer.
+
+### Ring Buffer
+Lock-free buffer between the decoder thread and the render callback. Holds two seconds of audio.
 
 ### Format Decoder
-Component that decodes audio files to PCM.
+`FormatDecoder`: detects a file's format and reads its metadata. Playback reads through `ExtAudioFile`.
 
-### Sample Rate Matcher
-Component that configures device to match source sample rate.
+### Rate Policy
+`RatePolicy`: chooses the playback sample rate (native, never upsample by choice, same-family downsampling when forced).
 
-### Buffer Manager
-Component that manages audio buffer allocation and queuing.
+### Playback Status
+`PlaybackStatus`: what really reaches the output, and every deviation from the file.
 
 ### Device Manager
-Component that enumerates and configures audio devices.
+`AudioDeviceManager`: enumerates audio devices and reports device changes.
 
-### Gapless Player
-Component that handles seamless track transitions.
-
-### Metadata Extractor
-Component that reads audio file metadata (tags, artwork).
+### Gapless Join
+Two tracks of the same format played in one stream, so the second starts on the sample after the last one of the first.
 
 ## Audiophile Terms
 
@@ -145,7 +148,7 @@ Uncompressed PCM audio. Supported by BitPerfectCore.
 Apple's uncompressed PCM format. Supported by BitPerfectCore.
 
 ### DSF/DFF
-DSD audio file formats. Supported by BitPerfectCore.
+DSD audio file formats. Not supported yet.
 
 ### APE (Monkey's Audio)
 Lossless compression format. Planned support.
@@ -171,7 +174,7 @@ Processing that must complete within strict time constraints. Audio rendering is
 Behavior that is predictable and consistent. Required for audio thread.
 
 ### Async/Await
-Swift's asynchronous programming model.
+Swift's asynchronous programming model. BitPerfectCore uses Combine publishers and callbacks instead, which work on macOS 10.15.
 
 ### Protocol-Oriented
 Design approach using Swift protocols for abstraction.
@@ -216,5 +219,5 @@ Percentage of code executed by tests.
 
 ---
 
-**Last Updated:** June 2026  
+**Last Updated:** December 2026  
 **Note:** This glossary will be expanded as the project develops.
