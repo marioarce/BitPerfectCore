@@ -8,225 +8,137 @@ Create a robust, professional-grade audio engine that provides true bit-perfect 
 
 ## Development Phases
 
-### Phase 0: Foundation (Current)
-**Status:** 🚧 In Progress  
-**Timeline:** Q1 2026
+### Phase 0: Foundation
+**Status:** ✅ Complete  
+**Timeline:** January 2026
 
-**Goals:**
 - ✅ Repository setup and initial documentation
-- ⏳ Project architecture design
-- ⏳ Core API design and specification
-- ⏳ Development environment setup
-- ⏳ Swift Package structure
-
-**Deliverables:**
-- Complete documentation (README, ARCHITECTURE, CONTRIBUTING)
-- Swift Package Manager configuration
-- Basic project structure
-- Core API interfaces defined
+- ✅ Swift Package structure (library and `BitPerfectCLI`)
+- ✅ Core API design
 
 ---
 
 ### Phase 1: Core Audio Foundation
-**Status:** 📋 Planned  
-**Timeline:** Q1-Q2 2026
+**Status:** ✅ Complete  
+**Timeline:** January 2026
 
-**Goals:**
-- Implement CoreAudio HAL integration
-- Audio device enumeration and management
-- Sample rate detection and configuration
-- Basic audio output pipeline
-
-**Key Features:**
-- `AudioDeviceManager` - Enumerate and select audio devices
-- `AudioDevice` - Represent and configure audio hardware
-- `SampleRateManager` - Detect and match sample rates
-- Basic audio output to default device
-
-**Deliverables:**
-- Working audio device enumeration
-- Sample rate matching implementation
-- Basic audio playback (PCM only)
-- Unit tests for core components
+- ✅ `AudioDeviceManager` - Enumerate and select audio devices
+- ✅ `AudioDevice` - Represent audio hardware and its rates and depths
+- ✅ `SampleRateManager` - Read and set the device sample rate
+- ✅ Unit tests for core components
 
 ---
 
 ### Phase 2: Bit-Perfect Engine
-**Status:** 📋 Planned  
-**Timeline:** Q2 2026
+**Status:** ✅ Complete  
+**Timeline:** January 2026
 
-**Goals:**
-- Implement true bit-perfect audio path
-- Exclusive mode audio access
-- Zero audio processing pipeline
-- Buffer management and optimization
-
-**Key Features:**
-- `BitPerfectEngine` - Core playback engine
-- `AudioBuffer` - Efficient buffer management
-- `AudioRenderer` - Direct hardware rendering
-- Exclusive device access (hog mode)
-
-**Deliverables:**
-- Verified bit-perfect audio output
-- Exclusive mode implementation
-- Performance optimization
-- Comprehensive testing suite
+- ✅ `BitPerfectEngine` - Core playback engine
+- ✅ `AudioUnitRenderer` - AUHAL output unit, files read with `ExtAudioFile` in their own format
+- ✅ Exclusive device access (hog mode)
+- ⏳ Bit-perfect output verified at the DAC (loopback). The read path is verified sample by sample in the unit tests since the stabilization work.
 
 ---
 
 ### Phase 3: Format Support
-**Status:** 📋 Planned  
-**Timeline:** Q2-Q3 2026
+**Status:** ✅ Complete for the lossless PCM formats  
+**Timeline:** January 2026
 
-**Goals:**
-- Support for multiple lossless audio formats
-- Format detection and decoding
-- Metadata extraction
-- Gapless playback support
-
-**Supported Formats:**
-- ✅ PCM (WAV, AIFF)
-- ⏳ FLAC
-- ⏳ ALAC (Apple Lossless)
-- ⏳ DSD (DSF, DFF)
-- ⏳ APE (Monkey's Audio)
-- ⏳ WavPack
-
-**Key Features:**
-- `FormatDecoder` protocol and implementations
-- `AudioFileReader` - Unified file reading
-- `MetadataExtractor` - Read audio metadata
-- `GaplessPlayer` - Seamless track transitions
-
-**Deliverables:**
-- Multi-format decoder implementations
-- Format detection and validation
-- Gapless playback engine
-- Format-specific unit tests
+- ✅ WAV, AIFF
+- ✅ FLAC, ALAC, at their real bit depth (since the stabilization work; before, 24-bit files could be read as 16-bit)
+- ✅ Format detection and metadata
+- 📋 Later, if ever: DSD (DSF, DFF), APE, WavPack
 
 ---
 
 ### Phase 4: Gapless Playback & Playlist Management
 **Status:** ✅ Complete  
+**Timeline:** January 2026 (playlist), December 2026 (gapless)
+
+- ✅ `Track`, `Playlist`, `PlaylistManager` - Queue control with repeat and shuffle (in memory)
+- ✅ CLI `playlist` command
+- ✅ Gapless playback. The first `GaplessEngine` stopped and restarted the device between tracks, so it was not gapless; it was replaced in December 2026 by `setNextTrack(url:)`, which joins tracks of the same format in one stream and reconfigures the output between tracks of different formats.
+
+---
+
+### Phase 5: Production Hardening
+**Status:** ✅ Complete  
 **Timeline:** January 2026
 
-**Goals:**
-- Gapless playback architecture
-- Playlist and queue management
-- Repeat and shuffle modes
-- Track preloading for seamless transitions
-
-**Key Features:**
-- ✅ `Track` - Track model with metadata integration
-- ✅ `Playlist` - Playlist structure with track management
-- ✅ `PlaylistManager` - Queue control with repeat/shuffle
-- ✅ `GaplessEngine` - Enhanced engine with automatic transitions
-
-**Deliverables:**
-- ✅ Playlist management system
-- ✅ Gapless playback architecture
-- ✅ Queue control API (add, remove, reorder, jump)
-- ✅ Repeat modes (off, one, all)
-- ✅ Shuffle mode with order restoration
-- ✅ CLI playlist command for testing
+- ✅ `DeviceCapabilityTester` - Test-tone check of the rates a digital output really accepts
+- ✅ `DeviceProfile`, `DeviceProfileManager` - Stored device capabilities
+- ✅ `PlaybackSettings` - Compatible mode for S/PDIF outputs
+- ✅ `Log` - `os_log` categories, no logging from the audio thread
 
 ---
 
-### Phase 5: Advanced Features
-**Status:** 📋 Planned  
-**Timeline:** Q3 2026
+### Stabilization
+**Status:** ✅ Complete (hardware verification pending)  
+**Timeline:** December 2026
 
-**Goals:**
-- Advanced audio device features
+An audit of the engine found that several earlier claims did not hold (gapless, lock-free rendering, no resampling, 24-bit FLAC and ALAC). These pull requests fixed them:
+
+- ✅ Test harness with synthetic WAV, AIFF, FLAC and ALAC files compared sample by sample (#16)
+- ✅ Honest playback status: `PlaybackStatus` and its deviations drive every label (#18)
+- ✅ Sample rate policy: native rate, never upsample by choice, same-family downsampling only when forced (#19)
+- ✅ Real bit depth for FLAC and ALAC, physical stream format, device volume as a note (#20)
+- ✅ Real-time safety: decoder thread and lock-free ring buffer (#21)
+- ✅ Playback lifecycle: end of track, device removed, default output changes, output released after a long pause (#22)
+- ✅ Gapless playback, clean switch on a format change (#23)
+- ✅ Property waits without a priority inversion (#24)
+- ⏳ Hardware session: USB DAC, optical output, MacBook Pro mid 2012 on macOS 10.15.8
+
+---
+
+### Phase 6: Advanced Features
+**Status:** 📋 Planned
+
+- Bit-perfect validation tools (loopback capture compared with the file)
 - Real-time monitoring and diagnostics
-- Audio quality validation
-- Performance profiling
-
-**Key Features:**
-- `AudioMonitor` - Real-time audio analysis
-- `QualityValidator` - Verify bit-perfect output
-- `PerformanceProfiler` - Track latency and performance
-- `DeviceCapabilities` - Query hardware capabilities
-
-**Deliverables:**
-- Real-time audio monitoring
-- Bit-perfect validation tools
-- Performance metrics and profiling
-- Diagnostic utilities
+- Performance profiling (latency, CPU)
 
 ---
 
-### Phase 6: Integration & Polish
-**Status:** 📋 Planned  
-**Timeline:** Q3-Q4 2026
+### Phase 7: Integration & Polish
+**Status:** 🚧 In progress (Perfecta uses the engine today)
 
-**Goals:**
-- Integration with Perfecta player
-- API refinement and stabilization
-- Documentation completion
-- Performance optimization
-
-**Key Features:**
-- Public API finalization
-- Integration examples and samples
-- Comprehensive documentation
-- Performance tuning
-
-**Deliverables:**
-- Stable public API (v1.0)
-- Integration guide for Perfecta
+- Public API finalization (v1.0)
+- Integration guide and examples
 - Complete API documentation
-- Example projects
 
 ---
 
-### Phase 6: Community & Ecosystem
-**Status:** 📋 Planned  
-**Timeline:** Q4 2026 and beyond
+### Phase 8: Community & Ecosystem
+**Status:** 📋 Planned
 
-**Goals:**
 - Open source community building
 - Third-party integrations
-- Plugin architecture
-- Extended platform support
-
-**Key Features:**
-- Plugin system for custom processors
-- Community contributions
 - Extended device support
-- Continuous improvements
-
-**Deliverables:**
-- Plugin SDK
-- Community guidelines
-- Third-party integration examples
-- Regular maintenance releases
 
 ---
 
 ## Technical Milestones
 
-### Milestone 1: First Audio Output
-- Basic CoreAudio integration
-- Play a WAV file to default device
-- Verify audio output
+### Milestone 1: First Audio Output ✅
+- ✅ Core Audio integration
+- ✅ Play a WAV file to the default device
 
-### Milestone 2: Bit-Perfect Verification
-- Implement exclusive mode
-- Verify bit-perfect output (loopback test)
-- Sample rate matching working
+### Milestone 2: Bit-Perfect Verification (in progress)
+- ✅ Exclusive mode
+- ✅ Native sample rate and real bit depth
+- ✅ Read path verified in unit tests
+- ⏳ Output verified at the DAC (loopback)
 
-### Milestone 3: Multi-Format Support ✅ ACHIEVED
-- ✅ FLAC, ALAC, AIFF, WAV support
-- ✅ Gapless playback architecture
+### Milestone 3: Multi-Format Support ✅
+- ✅ FLAC, ALAC, AIFF, WAV
+- ✅ Gapless playback between tracks of the same format
 - ✅ Metadata extraction
 
-### Milestone 4: Production Ready (In Progress)
-- ✅ Core features implemented (Phases 1-4)
-- ⏳ Comprehensive test coverage
-- ⏳ Performance optimization
-- ✅ Documentation complete
+### Milestone 4: Production Ready (in progress)
+- ✅ Core features implemented
+- ✅ Unit tests for the read path, rate policy, formats, ring buffer, gapless joins and lifecycle
+- ⏳ Hardware test session
+- ⏳ Performance measurements
 
 ### Milestone 5: v1.0 Release
 - Stable API
@@ -238,25 +150,28 @@ Create a robust, professional-grade audio engine that provides true bit-perfect 
 
 ## Success Criteria
 
+✅ marks the criteria met today.
+
 **Technical:**
-- ✅ True bit-perfect audio output (verified via loopback)
-- ✅ Support for all major lossless formats
+- ✅ Support for the major lossless formats
 - ✅ Exclusive mode audio access
 - ✅ Gapless playback
-- ✅ < 10ms latency
-- ✅ Minimal CPU usage (< 5% on modern Macs)
+- ✅ Nothing but memory copies on the audio thread
+- True bit-perfect audio output (verified via loopback)
+- < 10ms latency
+- Minimal CPU usage (< 5% on modern Macs)
 
 **Quality:**
-- ✅ 90%+ test coverage
-- ✅ Zero audio dropouts or glitches
-- ✅ Stable API (semantic versioning)
-- ✅ Comprehensive documentation
+- 90%+ test coverage
+- Zero audio dropouts or glitches
+- Stable API (semantic versioning)
+- ✅ Documentation that matches the code
 
 **Community:**
 - ✅ Active development
-- ✅ Responsive to issues
 - ✅ Clear contribution guidelines
-- ✅ Growing user base
+- Responsive to issues
+- Growing user base
 
 ---
 
@@ -313,6 +228,6 @@ Create a robust, professional-grade audio engine that provides true bit-perfect 
 - Features may be added, removed, or reprioritized as needed
 - Focus is on quality over speed - no rushed releases
 
-**Last Updated:** June 2026  
+**Last Updated:** December 2026  
 **Status:** Active Development (v0.5.0)  
 **Target v1.0 Release:** Q4 2026

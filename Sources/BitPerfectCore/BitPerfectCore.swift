@@ -8,7 +8,11 @@
 ///
 /// - ``BitPerfectEngine``: Playback with automatic format matching and fallback, and
 ///   gapless transitions to the next track when the formats match.
-/// - ``AudioUnitRenderer``: AUHAL renderer using ExtAudioFile for true bit-perfect output.
+/// - ``AudioUnitRenderer``: AUHAL renderer using ExtAudioFile for true bit-perfect output;
+///   a decoder thread fills a lock-free ring buffer that the render callback copies from.
+/// - ``RatePolicy``: The sample rate policy (native rate, never upsample by choice,
+///   same-family downsampling only when the output forces it).
+/// - ``PlaybackStatus``: What really reaches the output, and every deviation from the file.
 /// - ``AudioDeviceManager``: Device enumeration and capability detection.
 /// - ``SampleRateManager``: Device sample rate configuration and matching.
 /// - ``FormatDetector`` / ``FormatDecoder``: Audio format detection and lossless decoding
@@ -31,13 +35,17 @@
 ///
 /// let engine = BitPerfectEngine()
 /// let device = try AudioDeviceManager().defaultOutputDevice()
-/// engine.device = device
-/// engine.play(url: audioFileURL, useExclusiveMode: true)
+/// try engine.configure(device: device)
+/// engine.play(url: audioFileURL, useExclusiveMode: true) { error in
+///     if let error = error { print(error) }
+/// }
+/// print(engine.playbackStatus?.summary ?? "")
 /// ```
 ///
 /// # Logging
 ///
-/// BitPerfectCore uses Apple's `os.Logger` with subsystem `com.bitperfect.core`.
+/// BitPerfectCore uses Apple's unified logging (`os_log`, available on macOS 10.15) with
+/// subsystem `com.bitperfect.core`.
 /// Filter logs in Console.app by subsystem or by category (engine, renderer, device, etc.).
 
 /// Library version information.
