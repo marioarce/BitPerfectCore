@@ -27,6 +27,11 @@ public class DeviceCapabilityTester {
     private var originalSampleRate: Double?
     private var testDevice: AudioDevice?
     
+    /// Identifies the running test. `startTest` and `cancelTest` change it, so a tone
+    /// timer or a user answer that belongs to an earlier test is ignored.
+    /// Read and written on the main queue only.
+    private var testGeneration = 0
+    
     // MARK: - Singleton
     
     public static let shared = DeviceCapabilityTester()
@@ -43,11 +48,23 @@ public class DeviceCapabilityTester {
     ///   - device: The audio device to test
     ///   - userPrompt: Callback to ask user if they hear audio (returns true if yes)
     ///   - completion: Called with verified max sample rate (or nil)
+    ///
+    /// Call on the main queue. Starting a new test ends the previous one.
     public func startTest(
         for device: AudioDevice,
         userPrompt: @escaping (Double, @escaping (Bool) -> Void) -> Void,
         completion: @escaping (Double?) -> Void
     ) {
+        // A test still running is ended first, so its device gets its own rate back
+        // before the backup below reads the rate
+        if testDevice != nil {
+            stopPlayback()
+            restoreDeviceSettings()
+        }
+        
+        testGeneration += 1
+        let generation = testGeneration
+        
         // Backup current device sample rate before testing
         backupDeviceSettings(device: device)
         
@@ -63,6 +80,7 @@ public class DeviceCapabilityTester {
             device: device,
             rates: supportedRates,
             index: 0,
+            generation: generation,
             userPrompt: userPrompt,
             completion: completion
         )
@@ -72,9 +90,13 @@ public class DeviceCapabilityTester {
         device: AudioDevice,
         rates: [Double],
         index: Int,
+        generation: Int,
         userPrompt: @escaping (Double, @escaping (Bool) -> Void) -> Void,
         completion: @escaping (Double?) -> Void
     ) {
+        // A cancelled or replaced test stops here
+        guard generation == testGeneration else { return }
+        
         guard index < rates.count else {
             // All rates failed - shouldn't happen
             Log.device.warning("All sample rates failed test")
@@ -87,8 +109,8 @@ public class DeviceCapabilityTester {
         Log.device.info("Testing sample rate: \(rate)Hz")
         
         // Generate and play test tone at this rate
-        playTestTone(at: rate, device: device) { [weak self] success in
-            guard let self = self else { return }
+        playTestTone(at: rate, device: device, generation: generation) { [weak self] success in
+            guard let self = self, generation == self.testGeneration else { return }
             
             if !success {
                 Log.device.error("Failed to play test tone at \(rate)Hz")
@@ -97,6 +119,7 @@ public class DeviceCapabilityTester {
                     device: device,
                     rates: rates,
                     index: index + 1,
+                    generation: generation,
                     userPrompt: userPrompt,
                     completion: completion
                 )
@@ -105,6 +128,9 @@ public class DeviceCapabilityTester {
             
             // Ask user if they heard clear audio
             userPrompt(rate) { userHearsAudio in
+                // An answer to a test that was cancelled or replaced is ignored
+                guard generation == self.testGeneration else { return }
+                
                 if userHearsAudio {
                     // Success! This is the max rate
                     Log.device.info("Verified max sample rate: \(rate)Hz")
@@ -117,6 +143,7 @@ public class DeviceCapabilityTester {
                         device: device,
                         rates: rates,
                         index: index + 1,
+                        generation: generation,
                         userPrompt: userPrompt,
                         completion: completion
                     )
@@ -130,6 +157,7 @@ public class DeviceCapabilityTester {
     private func playTestTone(
         at sampleRate: Double,
         device: AudioDevice,
+        generation: Int,
         completion: @escaping (Bool) -> Void
     ) {
         // Generate test tone
@@ -149,13 +177,13 @@ public class DeviceCapabilityTester {
             try setupAudioUnit(device: device, sampleRate: sampleRate)
             try startPlayback()
             
-            // Wait for playback to complete
-            DispatchQueue.global().asyncAfter(deadline: .now() + testToneDuration + 0.5) { [weak self] in
-                self?.stopPlayback()
-                // Call completion on main thread for UI updates
-                DispatchQueue.main.async {
-                    completion(true)
-                }
+            // Wait for playback to complete. The timer runs on the main queue, like
+            // startTest and cancelTest, and does nothing if the test was cancelled or
+            // replaced meanwhile: stopping now would cut the tone of a newer test.
+            DispatchQueue.main.asyncAfter(deadline: .now() + testToneDuration + 0.5) { [weak self] in
+                guard let self = self, generation == self.testGeneration else { return }
+                self.stopPlayback()
+                completion(true)
             }
         } catch {
             Log.device.error("Failed to play test tone: \(error.localizedDescription)")
@@ -416,9 +444,12 @@ public class DeviceCapabilityTester {
         }
     }
     
-    /// Public method to manually restore settings (for cancellation)
+    /// Cancels the running test: stops the tone, restores the device's sample rate, and
+    /// makes any pending tone timer or user answer of that test do nothing.
+    /// Call on the main queue.
     public func cancelTest() {
         Log.device.info("Test cancelled - restoring device settings")
+        testGeneration += 1
         stopPlayback()
         restoreDeviceSettings()
     }
