@@ -7,16 +7,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Stabilization (December 2026)
+
+An audit found that several earlier claims did not hold: the first gapless engine stopped the device between tracks, the render callback read and decoded the file and took a lock, 24-bit FLAC and ALAC files could be read as 16-bit, the engine could resample silently, and every playback was logged as bit-perfect. These changes fix that.
+
+#### Added
+- **PlaybackStatus**: the file, stream and device formats, exclusive or not, and every deviation (resampled, bit depth reduced or padded, unknown source depth, shared mode, built-in output, fallback, device volume, mute), with `isBitPerfect`, `summary` and `notes`
+- `BitPerfectEngine.playbackStatus` and `playbackStatusPublisher`
+- **RatePolicy**: native rate whenever the output accepts it, never upsample by choice, downsample only when forced and within the same family when possible (176.4 → 88.2 kHz, 192 → 96 kHz)
+- **StreamDecoder**: a decoder thread that fills a lock-free ring buffer (C11 atomics in `CBitPerfectAtomics`); the render callback only copies memory
+- **Gapless playback**: `BitPerfectEngine.setNextTrack(url:)` and `trackChangePublisher` (`.started`, `.gapless`, `.reconfigured`). Tracks of the same format play in one stream; a change of format reconfigures the output between the tracks
+- **PhysicalFormat**: the stream's physical format is set to the source depth, so the DAC receives it
+- **DeviceMonitor**: the playing device is watched; a removed or switched-off device stops playback with `BitPerfectError.deviceDisconnected(name:)`
+- The output is released after `exclusiveReleaseDelay` (60 s) paused and taken back on resume
+- The end of a track is reported (`.finished`); `resume()` then plays it again
+- Device volume and mute are reported as notes
+- Test harness: synthetic WAV, AIFF, FLAC and ALAC files compared sample by sample with the read path; tests for the rate policy, formats, ring buffer, decoder, gapless joins, status and lifecycle
+- CLI: `playlist` plays through the engine, gapless when formats match; `play` shows the real status
+
+#### Changed
+- FLAC and ALAC are read at their real source bit depth; compressed files of unknown depth are read as 32-bit, never 16-bit
+- Every track starts through one path; fallbacks go through the rate policy instead of a fixed 48 kHz, at the highest converter quality, and are reported
+- Device changes are awaited through property listeners instead of sleeps, at the caller's priority
+- Sample rates are compared with a tolerance
+- Built-in and virtual outputs are no longer listed as bit-perfect capable
+
+#### Removed (breaking)
+- `GaplessEngine`: replaced by `BitPerfectEngine.setNextTrack(url:)`
+- `AudioRenderer` (IOProc renderer), `BufferManager` and the `AudioBuffer` class
+
+#### Fixed
+- Seeking while the stream is resampled lands on the right position
+- The prefill after a seek is decoded before the output starts again
+- A missing default output is reported instead of an unknown device
+
 ### Public Release Preparation (June 2026)
 
 #### Added
 - **AudioConstants** enum centralizing all magic numbers and domain-specific constants
-- **Log** enum with structured `os.Logger` logging (subsystem: `com.bitperfect.core`)
+- **Log** enum with structured `os_log` logging (subsystem: `com.bitperfect.core`; `os.Logger` needs macOS 11)
 - Module-level documentation in `BitPerfectCore.swift` with usage examples
 - `BitPerfectCore.version` constant
 
 #### Changed
-- Replaced all `print()` statements with categorized `os.Logger` calls
+- Replaced all `print()` statements with categorized `Log` calls
 - Extracted hard-coded values into `AudioConstants` across all source files
 - Moved `import AVFoundation` from bottom of `SampleRateManager.swift` to top
 
@@ -128,5 +162,5 @@ Complete implementation of Phases 1-4, establishing the foundation for bit-perfe
 ---
 
 **Project Status:** Active Development (v0.5.0)  
-**Next Milestone:** Public release preparation  
+**Next Milestone:** Hardware test session (USB DAC, optical, macOS 10.15.8)  
 **Target v1.0 Release:** Q4 2026
