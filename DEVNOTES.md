@@ -309,7 +309,7 @@ These are targets; they have not been measured yet.
    - Rapid skip forward/backward
    - Shuffle toggle during playback
 
-**Location:** `TESTING.md`, `docs/internal/PRODUCTION_TESTING.md`
+**Location:** `TESTING.md`
 
 ---
 
@@ -362,4 +362,4 @@ These are targets; they have not been measured yet.
 
 For questions about design decisions, consult this document first.
 For implementation details, see inline code documentation.
-For testing procedures, see `TESTING.md` and `PRODUCTION_TESTING.md`.
+For testing procedures, see `TESTING.md`.
