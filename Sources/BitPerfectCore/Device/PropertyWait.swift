@@ -20,7 +20,11 @@ enum PropertyWait {
         }
 
         let changed = DispatchSemaphore(value: 0)
-        let queue = DispatchQueue(label: "BitPerfectCore.PropertyWait")
+        // The caller waits on a semaphore, which does not raise the priority of the
+        // thread that signals it. The listener therefore runs at the caller's own
+        // quality of service: called from the main thread, a default-priority listener
+        // would be a priority inversion.
+        let queue = DispatchQueue(label: "BitPerfectCore.PropertyWait", qos: callerQoS())
         let listener: AudioObjectPropertyListenerBlock = { _, _ in
             changed.signal()
         }
@@ -42,5 +46,11 @@ enum PropertyWait {
             _ = changed.wait(timeout: next)
         }
         return true
+    }
+
+    /// The quality of service of the calling thread, `.default` when it has none.
+    private static func callerQoS() -> DispatchQoS {
+        let qosClass = DispatchQoS.QoSClass(rawValue: qos_class_self()) ?? .default
+        return DispatchQoS(qosClass: qosClass == .unspecified ? .default : qosClass, relativePriority: 0)
     }
 }
