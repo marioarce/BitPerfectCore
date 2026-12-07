@@ -8,7 +8,7 @@ BitPerfectCore is a Swift framework for macOS that provides true bit-perfect aud
 
 ### Why bit-perfect playback?
 
-Bit-perfect playback ensures that the audio you hear is exactly what the artist and engineer intended. No resampling, no processing, no coloration - just pure, transparent audio reproduction.
+Bit-perfect playback ensures that the samples reaching your DAC are exactly the ones in the file. No resampling, no processing, no coloration - just pure, transparent audio reproduction. When the hardware cannot play a file unchanged, BitPerfectCore says so instead of hiding it.
 
 ### What's the difference between BitPerfectCore and regular audio playback?
 
@@ -20,7 +20,8 @@ Regular macOS audio playback:
 
 BitPerfectCore:
 - Direct hardware access (exclusive mode)
-- No resampling (matches device to source)
+- Sets the device to the file's sample rate and bit depth
+- Resamples only when the output cannot play the rate, and then reports it
 - Zero audio processing
 - Dedicated device access for perfect playback
 
@@ -32,49 +33,49 @@ Yes! BitPerfectCore is released under the MIT License, allowing free use, modifi
 
 ### What audio formats are supported?
 
-**Currently Planned:**
+**Supported:**
 - FLAC (Free Lossless Audio Codec)
-- ALAC (Apple Lossless)
+- ALAC (Apple Lossless, `.m4a`)
 - WAV (uncompressed PCM)
 - AIFF (uncompressed PCM)
-- DSD (DSF, DFF files)
-- APE (Monkey's Audio)
-- WavPack
+
+**Not supported yet:** DSD (DSF, DFF), APE (Monkey's Audio), WavPack.
 
 **Not Supported:**
 - Lossy formats (MP3, AAC, OGG) - these are already compromised and don't benefit from bit-perfect playback
 
 ### What sample rates and bit depths are supported?
 
-BitPerfectCore supports whatever your audio device supports:
+BitPerfectCore plays each file at its own rate and depth when your device supports them:
 - Sample rates: 44.1kHz, 48kHz, 88.2kHz, 96kHz, 176.4kHz, 192kHz, 384kHz, and higher
 - Bit depths: 16-bit, 24-bit, 32-bit (integer and float)
-- DSD: DSD64, DSD128, DSD256, DSD512
+
+When the device cannot play a file's rate, the engine downsamples within the same family when it can (192 → 96 kHz, 176.4 → 88.2 kHz) and reports it. It never upsamples by choice.
 
 ### Does BitPerfectCore work with all audio devices?
 
 BitPerfectCore works with any CoreAudio-compatible device, including:
-- Built-in Mac audio
+- Built-in Mac audio (plays, but is never labelled bit-perfect: macOS processes the built-in speakers and headphone output)
 - USB DACs
 - Thunderbolt audio interfaces
 - Professional audio hardware
 
-Some devices may not support exclusive mode, in which case BitPerfectCore will fall back gracefully.
+Some devices may not support exclusive mode, in which case BitPerfectCore plays in shared mode and reports that the system mixer is in the path.
 
 ### What are the system requirements?
 
 - macOS 10.15+ (Catalina)
 - Apple Silicon or Intel Mac
 - Swift 5.9+
-- Xcode 15.0+ (for development)
+- Xcode 26.2 to build for macOS 10.15 (later Xcode versions require macOS 12 or later as the deployment target)
 
 ### How much CPU does BitPerfectCore use?
 
-BitPerfectCore is designed for minimal overhead:
+BitPerfectCore is designed for minimal overhead (not measured yet):
 - Target: < 5% CPU on modern Macs
-- Optimized for efficiency
-- Lock-free audio thread
-- Minimal allocations
+- Decoding on its own thread, two seconds ahead
+- Lock-free audio thread that only copies memory
+- No allocations during playback
 
 ### What's the latency?
 
@@ -90,20 +91,23 @@ BitPerfectCore targets < 10ms latency from decode to output, though actual laten
 ```swift
 import BitPerfectCore
 
-let engine = BitPerfectEngine()
-try engine.configure(device: myDevice, sampleRate: 96000)
-try await engine.play(url: audioFileURL)
+let engine = BitPerfectEngine()          // on the main queue
+try engine.configure(device: myDevice)   // optional: the default output otherwise
+engine.play(url: audioFileURL) { error in
+    if let error = error { print(error) }
+}
+print(engine.playbackStatus?.summary ?? "")   // "Exclusive mode enabled (bit-perfect)"
 ```
 
 See the README and documentation for complete examples.
 
 ### Can I use BitPerfectCore with SwiftUI?
 
-Yes! BitPerfectCore is designed to work seamlessly with SwiftUI through Combine publishers and async/await.
+Yes. The engine publishes its state, playback status, track changes and errors through Combine publishers, on the queue you create it with (the main queue by default).
 
 ### Does BitPerfectCore support gapless playback?
 
-Yes! Gapless playback is a core feature, essential for albums and live recordings.
+Yes, between tracks of the same format (sample rate, bit depth and channel count), as on most albums: call `setNextTrack(url:)` while a track plays, and the next one follows with no gap. When the format changes, the output is reconfigured between the tracks, with a short silence; tracks are never resampled to join them.
 
 ### Can I use BitPerfectCore for streaming?
 
@@ -111,13 +115,13 @@ BitPerfectCore is designed for local file playback. Network streaming support ma
 
 ### Does BitPerfectCore support playlists?
 
-Yes, at the engine level. BitPerfectCore includes in-memory playlist and queue management (`Playlist`, `PlaylistManager`, `Track`) with next/previous, jump-to-track, repeat modes (off, one, all) and shuffle, and `GaplessEngine` plays from it. It is still an audio engine, not a complete player: saving and loading playlists to disk (persistence, which is a planned enhancement) and any playlist or library UI are the responsibility of the app using BitPerfectCore (like Perfecta).
+Yes, at the engine level. BitPerfectCore includes in-memory playlist and queue management (`Playlist`, `PlaylistManager`, `Track`) with next/previous, jump-to-track, repeat modes (off, one, all) and shuffle. The app picks the next track from it and hands it to the engine with `setNextTrack(url:)`. It is still an audio engine, not a complete player: saving and loading playlists to disk (persistence, which is a planned enhancement) and any playlist or library UI are the responsibility of the app using BitPerfectCore (like Perfecta).
 
 ## Project Questions
 
 ### What's the current status?
 
-BitPerfectCore is in active development (v0.5.0) with core playback features complete through Phase 5. See [ROADMAP.md](ROADMAP.md) for details and [CHANGELOG.md](CHANGELOG.md) for what's been implemented.
+BitPerfectCore is in active development (v0.5.0). Single-file and gapless playback, the rate policy and the honest status work; a test session with a USB DAC, an optical output and macOS 10.15.8 is planned. See [ROADMAP.md](ROADMAP.md) for details and [CHANGELOG.md](CHANGELOG.md) for what's been implemented.
 
 ### When will v1.0 be released?
 
@@ -176,11 +180,9 @@ Many audiophiles report noticeable improvements, especially with high-resolution
 
 ### What about volume control?
 
-In exclusive mode, system volume control is bypassed. Volume should be controlled at:
-- The DAC/amplifier (preferred)
-- The application level (Perfecta provides this)
+BitPerfectCore never changes the samples, so it has no software volume. Control the volume at the DAC or amplifier.
 
-BitPerfectCore can optionally apply volume in the digital domain if needed.
+Many devices also have their own volume control in macOS. Some apply it digitally to the samples, others in the analog stage, and Core Audio does not say which. When that control is below 100% or muted, the playback status shows it as a note.
 
 ## Troubleshooting
 
@@ -194,7 +196,6 @@ BitPerfectCore can optionally apply volume in the digital domain if needed.
 ### I get buffer underruns/dropouts
 
 - Close other audio applications
-- Increase buffer size
 - Check CPU usage
 - Verify file isn't corrupted
 - Check disk speed (especially for high-res files)
@@ -250,5 +251,5 @@ Yes! The MIT License allows commercial use. See [LICENSE](LICENSE) for details.
 
 ---
 
-**Last Updated:** June 2026  
+**Last Updated:** December 2026  
 **Note:** This FAQ will be updated as the project develops and more questions arise.
