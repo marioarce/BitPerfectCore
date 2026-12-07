@@ -1,593 +1,147 @@
 # BitPerfectCore Architecture
 
-This document describes the technical architecture and design of BitPerfectCore, the bit-perfect audio playback engine for macOS.
+How BitPerfectCore plays a file, as the code does it today. The public types are documented in the source; this page shows how they fit together.
+
+## Goals
+
+- **Bit-perfect when possible:** the samples that reach the DAC are the ones stored in the file.
+- **Honest when not:** every difference between the file and the output is reported (`PlaybackStatus`), never hidden.
+- **Real-time safe:** the audio thread only copies memory. No disk access, decoding, lock or allocation happens there.
+- **macOS 10.15 and later**, on Intel and Apple Silicon.
 
 ## Overview
 
-BitPerfectCore is designed as a modular, high-performance audio engine that provides true bit-perfect playback on macOS. The architecture prioritizes audio quality, performance, and reliability while maintaining a clean, Swift-idiomatic API.
-
-## Design Principles
-
-### 1. Bit-Perfect Fidelity
-- No audio processing or modification in the playback path
-- Direct hardware access via CoreAudio HAL
-- Sample rate matching to avoid resampling
-- Exclusive device access when needed
-
-### 2. Performance
-- Minimal CPU overhead
-- Efficient buffer management
-- Low-latency audio path
-- Optimized for modern Apple Silicon and Intel Macs
-
-### 3. Reliability
-- Robust error handling
-- Graceful degradation
-- Thread-safe operations
-- Comprehensive testing
-
-### 4. Modularity
-- Clean separation of concerns
-- Protocol-oriented design
-- Pluggable components
-- Easy to extend and maintain
-
-### 5. Swift-Native
-- Modern Swift idioms
-- Type safety
-- Async/await support
-- SwiftUI integration ready
-
----
-
-## System Architecture
-
 ```
-┌─────────────────────────────────────────────────────────────┐
-│                    Client Application                        │
-│                      (Perfecta)                              │
-└─────────────────────────────────────────────────────────────┘
-                            │
-                            ▼
-┌─────────────────────────────────────────────────────────────┐
-│                  BitPerfectCore Public API                   │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐     │
-│  │ BitPerfect   │  │   Audio      │  │   Format     │     │
-│  │   Engine     │  │   Device     │  │   Decoder    │     │
-│  │              │  │   Manager    │  │   Protocol   │     │
-│  └──────────────┘  └──────────────┘  └──────────────┘     │
-└─────────────────────────────────────────────────────────────┘
-                            │
-                            ▼
-┌─────────────────────────────────────────────────────────────┐
-│                    Core Components Layer                     │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐     │
-│  │   Audio      │  │   Sample     │  │    Buffer    │     │
-│  │  Renderer    │  │    Rate      │  │   Manager    │     │
-│  │              │  │   Matcher    │  │              │     │
-│  └──────────────┘  └──────────────┘  └──────────────┘     │
-│                                                              │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐     │
-│  │   Format     │  │   Metadata   │  │   Gapless    │     │
-│  │  Decoders    │  │  Extractor   │  │   Player     │     │
-│  │              │  │              │  │              │     │
-│  └──────────────┘  └──────────────┘  └──────────────┘     │
-└─────────────────────────────────────────────────────────────┘
-                            │
-                            ▼
-┌─────────────────────────────────────────────────────────────┐
-│                   CoreAudio HAL Layer                        │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐     │
-│  │   Device     │  │   Stream     │  │   Hardware   │     │
-│  │   Access     │  │   Config     │  │   Control    │     │
-│  │              │  │              │  │              │     │
-│  └──────────────┘  └──────────────┘  └──────────────┘     │
-└─────────────────────────────────────────────────────────────┘
-                            │
-                            ▼
-┌─────────────────────────────────────────────────────────────┐
-│                    Audio Hardware (DAC)                      │
-└─────────────────────────────────────────────────────────────┘
+ Client app (Perfecta, BitPerfectCLI)
+        │  play / setNextTrack / pause / seek          ▲ statePublisher, playbackStatusPublisher,
+        ▼                                              │ trackChangePublisher, errorPublisher
+ ┌──────────────────────────────────────────────────────────────┐
+ │ BitPerfectEngine            (one control queue, main by default) │
+ │   chooses the device, owns the renderer, watches the device,     │
+ │   releases the output after a long pause, hands over next track  │
+ └──────────────┬───────────────────────────────────────────────┘
+                ▼
+ ┌──────────────────────────────────────────────────────────────┐
+ │ AudioUnitRenderer                                                │
+ │   RatePolicy + DeviceCapabilityHelper → playback rate             │
+ │   ClientFormat → PCM format the file is read in                   │
+ │   PhysicalFormat → bit depth on the wire                          │
+ │   hog mode, AUHAL output unit, PlaybackStatus                     │
+ └──────┬──────────────────────────────────────────────┬────────┘
+        ▼                                              ▼
+ StreamDecoder thread                         Real-time render callback
+   ExtAudioFile read (+ FLAC/ALAC decode,       copies from the ring buffer
+   + sample rate conversion only when the       into the output buffer, nothing else
+   output forces it) → lock-free ring buffer ──▶
+                                                       ▼
+                                              Core Audio HAL → device (DAC)
 ```
 
----
-
-## Core Components
-
-### 1. BitPerfectEngine
-
-**Purpose:** Main entry point and orchestrator for bit-perfect audio playback.
-
-**Responsibilities:**
-- Initialize and configure the audio pipeline
-- Manage playback state (play, pause, stop)
-- Coordinate between components
-- Handle errors and state transitions
-
-**Key APIs:**
-```swift
-class BitPerfectEngine {
-    func configure(device: AudioDevice, format: AudioFormat) throws
-    func play(url: URL) async throws
-    func pause()
-    func stop()
-    func seek(to position: TimeInterval) throws
-    
-    var isPlaying: Bool { get }
-    var currentTime: TimeInterval { get }
-    var duration: TimeInterval { get }
-}
-```
-
----
-
-### 2. AudioDeviceManager
-
-**Purpose:** Manage audio devices and their configurations.
-
-**Responsibilities:**
-- Enumerate available audio devices
-- Query device capabilities
-- Configure device settings
-- Monitor device changes (hot-plug)
-
-**Key APIs:**
-```swift
-class AudioDeviceManager {
-    func enumerateDevices() -> [AudioDevice]
-    func defaultDevice() -> AudioDevice?
-    func device(withID id: AudioDeviceID) -> AudioDevice?
-    func setDefaultDevice(_ device: AudioDevice) throws
-    
-    var deviceChangePublisher: AnyPublisher<AudioDeviceChange, Never> { get }
-}
-
-struct AudioDevice {
-    let id: AudioDeviceID
-    let name: String
-    let manufacturer: String
-    let supportedSampleRates: [Double]
-    let supportedBitDepths: [Int]
-    let channels: Int
-    let isDefault: Bool
-}
-```
-
----
-
-### 3. AudioRenderer
-
-**Purpose:** Direct audio rendering to hardware.
-
-**Responsibilities:**
-- Interface with CoreAudio HAL
-- Manage audio buffers
-- Handle exclusive device access
-- Ensure bit-perfect output
-
-**Key APIs:**
-```swift
-class AudioRenderer {
-    func initialize(device: AudioDevice, format: AudioFormat) throws
-    func start() throws
-    func stop()
-    func render(buffer: AudioBuffer) throws
-    
-    var isExclusiveMode: Bool { get }
-    var actualSampleRate: Double { get }
-}
-```
-
----
-
-### 4. SampleRateManager
-
-**Purpose:** Match device sample rate to source material.
-
-**Responsibilities:**
-- Detect source sample rate
-- Configure device sample rate
-- Validate sample rate compatibility
-- Handle sample rate changes
-
-**Key APIs:**
-```swift
-class SampleRateManager {
-    func detectSourceRate(from url: URL) throws -> Double
-    func matchDeviceRate(device: AudioDevice, to sampleRate: Double) throws
-    func validateCompatibility(device: AudioDevice, sampleRate: Double) -> Bool
-}
-```
-
----
-
-### 5. FormatDecoder Protocol
-
-**Purpose:** Unified interface for audio format decoding.
-
-**Responsibilities:**
-- Decode audio files to PCM
-- Extract audio metadata
-- Support multiple formats
-- Efficient streaming
-
-**Key APIs:**
-```swift
-protocol FormatDecoder {
-    func canDecode(url: URL) -> Bool
-    func decode(url: URL) throws -> AudioStream
-    func metadata(from url: URL) throws -> AudioMetadata
-}
-
-// Implementations:
-class FLACDecoder: FormatDecoder { }
-class ALACDecoder: FormatDecoder { }
-class WAVDecoder: FormatDecoder { }
-class AIFFDecoder: FormatDecoder { }
-class DSDDecoder: FormatDecoder { }
-```
-
----
-
-### 6. BufferManager
-
-**Purpose:** Efficient audio buffer management.
-
-**Responsibilities:**
-- Allocate and manage audio buffers
-- Handle buffer queuing
-- Optimize memory usage
-- Prevent buffer underruns
-
-**Key APIs:**
-```swift
-class BufferManager {
-    func allocateBuffer(size: Int) -> AudioBuffer
-    func enqueueBuffer(_ buffer: AudioBuffer)
-    func dequeueBuffer() -> AudioBuffer?
-    func clear()
-    
-    var bufferCount: Int { get }
-    var isBufferReady: Bool { get }
-}
-```
-
----
-
-### 7. GaplessPlayer
-
-**Purpose:** Seamless track transitions.
-
-**Responsibilities:**
-- Pre-buffer next track
-- Seamless transitions
-- Handle format changes
-- Maintain playback continuity
-
-**Key APIs:**
-```swift
-class GaplessPlayer {
-    func enqueueTrack(url: URL) throws
-    func prepareNextTrack() async throws
-    func transitionToNext() throws
-    
-    var currentTrack: URL? { get }
-    var nextTrack: URL? { get }
-}
-```
-
----
-
-### 8. MetadataExtractor
-
-**Purpose:** Extract audio file metadata.
-
-**Responsibilities:**
-- Read ID3, Vorbis, APE tags
-- Extract embedded artwork
-- Parse audio properties
-- Support multiple formats
-
-**Key APIs:**
-```swift
-class MetadataExtractor {
-    func extract(from url: URL) throws -> AudioMetadata
-}
-
-struct AudioMetadata {
-    let title: String?
-    let artist: String?
-    let album: String?
-    let albumArtist: String?
-    let genre: String?
-    let year: Int?
-    let trackNumber: Int?
-    let artwork: Data?
-    
-    let duration: TimeInterval
-    let sampleRate: Double
-    let bitDepth: Int
-    let channels: Int
-    let bitrate: Int?
-}
-```
-
----
-
-## Data Flow
-
-### Playback Pipeline
-
-```
-┌──────────────┐
-│  Audio File  │
-└──────┬───────┘
-       │
-       ▼
-┌──────────────┐
-│   Format     │ ─── Detect format
-│   Decoder    │ ─── Decode to PCM
-└──────┬───────┘
-       │
-       ▼
-┌──────────────┐
-│   Sample     │ ─── Match device rate
-│    Rate      │ ─── Configure hardware
-│   Matcher    │
-└──────┬───────┘
-       │
-       ▼
-┌──────────────┐
-│   Buffer     │ ─── Queue audio buffers
-│   Manager    │ ─── Prevent underruns
-└──────┬───────┘
-       │
-       ▼
-┌──────────────┐
-│   Audio      │ ─── Render to hardware
-│  Renderer    │ ─── Bit-perfect output
-└──────┬───────┘
-       │
-       ▼
-┌──────────────┐
-│   Hardware   │
-│     DAC      │
-└──────────────┘
-```
-
----
-
-## Threading Model
-
-### Main Thread
-- Public API calls
-- State management
-- UI updates (via callbacks/publishers)
-
-### Audio Thread (Real-time)
-- Audio rendering
-- Buffer management
-- CoreAudio callbacks
-- **Must be lock-free and deterministic**
-
-### Decoder Thread
-- File I/O
-- Audio decoding
-- Metadata extraction
-- Buffer preparation
-
-### Device Monitor Thread
-- Device enumeration
-- Hot-plug detection
-- Configuration changes
-
----
-
-## Error Handling
-
-### Error Types
-
-```swift
-enum BitPerfectError: Error {
-    case deviceNotFound
-    case deviceNotAvailable
-    case unsupportedFormat
-    case unsupportedSampleRate
-    case exclusiveModeUnavailable
-    case bufferUnderrun
-    case decodingError(underlying: Error)
-    case hardwareError(underlying: Error)
-}
-```
-
-### Error Recovery Strategy
-
-1. **Graceful Degradation:** Fall back to non-exclusive mode if needed
-2. **Retry Logic:** Attempt recovery for transient errors
-3. **User Notification:** Report errors via callbacks/publishers
-4. **Logging:** Comprehensive error logging for debugging
-
----
-
-## Memory Management
-
-### Principles
-- Use ARC for Swift objects
-- Manual memory management for audio buffers (performance)
-- Pool audio buffers to avoid allocations
-- Release resources promptly
-
-### Buffer Allocation Strategy
-- Pre-allocate buffer pool at initialization
-- Reuse buffers to avoid allocations during playback
-- Use page-aligned memory for optimal performance
-- Monitor memory usage and adjust pool size
-
----
-
-## Performance Considerations
-
-### Optimization Targets
-- **CPU Usage:** < 5% on modern Macs during playback
-- **Latency:** < 10ms from decode to output
-- **Memory:** < 50MB for typical playback
-- **Buffer Underruns:** Zero under normal conditions
-
-### Optimization Techniques
-- Lock-free audio thread
-- SIMD optimizations where applicable
-- Efficient buffer management
-- Lazy initialization
-- Minimal allocations in hot paths
-
----
-
-## Testing Strategy
-
-### Unit Tests
-- Individual component testing
-- Mock CoreAudio interfaces
-- Edge case coverage
-- Performance benchmarks
-
-### Integration Tests
-- End-to-end playback tests
-- Multi-format validation
-- Device switching tests
-- Error recovery tests
-
-### Validation Tests
-- Bit-perfect verification (loopback)
-- Sample rate accuracy
-- Latency measurements
-- CPU profiling
-
----
-
-## Platform Integration
-
-### macOS CoreAudio HAL
-
-**Key APIs Used:**
-- `AudioObjectGetPropertyData` - Query device properties
-- `AudioDeviceCreateIOProcID` - Create audio callback
-- `AudioDeviceStart/Stop` - Control playback
-- `AudioObjectAddPropertyListener` - Monitor changes
-
-**Exclusive Mode:**
-- Use `kAudioDevicePropertyHogMode` to take exclusive control
-- Bypass system audio processing
-- Direct hardware access
-
-**Sample Rate Matching:**
-- Query `kAudioDevicePropertyNominalSampleRate`
-- Set device sample rate to match source
-- Verify actual rate after configuration
-
----
-
-## Future Considerations
-
-### Potential Enhancements
-- Multi-channel audio support (5.1, 7.1)
-- DSD native playback
-- Network audio streaming
-- Room correction integration
-- Plugin architecture for custom processors
-- Cross-platform support (iOS, Linux)
-
-### Research Areas
-- MQA decoding
-- High sample rate optimization (384kHz+)
-- Low-latency monitoring
-- Audio analysis and visualization
-- Hardware-accelerated decoding
-
----
-
-## Dependencies
-
-### Core Frameworks
-- **CoreAudio** - Audio hardware access
-- **AVFoundation** - Audio format support
-- **Accelerate** - SIMD optimizations
-
-### Third-Party Libraries (Potential)
-- **libFLAC** - FLAC decoding
-- **libsndfile** - Multi-format support
-- **TagLib** - Metadata extraction
-
----
-
-## API Design Philosophy
-
-### Principles
-1. **Swift-First:** Idiomatic Swift API
-2. **Type-Safe:** Leverage Swift's type system
-3. **Async-Ready:** Support async/await
-4. **Publisher-Based:** Use Combine for reactive updates
-5. **Error-Explicit:** Clear error handling
-6. **Documentation:** Comprehensive inline docs
-
-### Example API Usage
-
-```swift
-import BitPerfectCore
-
-// Initialize engine
-let engine = BitPerfectEngine()
-
-// Configure device
-let deviceManager = AudioDeviceManager()
-let devices = deviceManager.enumerateDevices()
-let dac = devices.first { $0.name.contains("DAC") }
-
-try engine.configure(device: dac!)
-
-// Play audio
-try await engine.play(url: audioFileURL)
-
-// Monitor state
-engine.statePublisher
-    .sink { state in
-        print("Playback state: \(state)")
-    }
-    .store(in: &cancellables)
-```
-
----
-
-## Versioning & Compatibility
-
-### Semantic Versioning
-- **MAJOR:** Breaking API changes
-- **MINOR:** New features, backward compatible
-- **PATCH:** Bug fixes, backward compatible
-
-### API Stability
-- Public API marked with `@available`
-- Deprecation warnings before removal
-- Migration guides for breaking changes
-
----
-
-## Documentation Standards
-
-### Code Documentation
-- All public APIs documented with DocC
-- Usage examples in documentation
-- Parameter descriptions
-- Return value descriptions
-- Error conditions documented
-
-### Architecture Documentation
-- This document (ARCHITECTURE.md)
-- Component diagrams
-- Sequence diagrams
-- API reference (generated)
-
----
-
-**Last Updated:** June 2026  
-**Version:** 0.5.0  
-**Author:** Mario Alberto Arce
+## Components
+
+| Type | Folder | Role |
+|---|---|---|
+| `BitPerfectEngine` | `Engine/` | The public entry point. Plays a file, queues the next one, pause/resume/seek/stop, publishes state, status, track changes and errors. Not thread-safe by design: call it on the queue given at creation. |
+| `TrackChange` | `Engine/` | How a track started: `.started`, `.gapless` or `.reconfigured`. |
+| `AudioUnitRenderer` | `Renderer/` | Opens the file with `ExtAudioFile`, configures the device and an AUHAL output unit, takes exclusive (hog) mode, and evaluates the `PlaybackStatus`. |
+| `StreamDecoder` | `Renderer/` | Decoder thread: reads and decodes into the ring buffer, a few seconds ahead. Continues into a queued file in the same buffer for gapless playback. |
+| `RingBuffer`, `AtomicInt64` | `Renderer/LockFree.swift`, `CBitPerfectAtomics` | Single-producer, single-consumer ring buffer and counters, in C with C11 atomics, so the render callback touches no Swift object. |
+| `ClientFormat` | `Renderer/` | Chooses the PCM format a file is read in (the format handed to the output). Uses the file's own bit depth, including the real depth of FLAC and ALAC files. |
+| `OpenAudioFile` | `Renderer/` | An `ExtAudioFile` open for playback, closed when released. |
+| `RatePolicy` | `Device/` | The sample rate policy (below), as one pure function. |
+| `DeviceCapabilityHelper` | `Device/` | Applies the limits that come before the policy: compatible mode for digital outputs, a verified device profile, a limit learned in this session. |
+| `SampleRateManager` | `Device/` | Reads and sets the device's nominal sample rate and waits until the device reports it. |
+| `PhysicalFormat` | `Device/` | Chooses the physical stream format, which decides the bit depth the DAC receives. |
+| `PropertyWait`, `PropertyListeners` | `Device/` | Wait for, and listen to, Core Audio property changes. |
+| `DeviceMonitor` | `Device/` | Watches the playing device: removed or switched off, rate, hog owner, volume and mute changes. |
+| `DeviceVolume` | `Device/` | Reads the device's volume and mute, reported as notes in the status. |
+| `AudioDeviceManager`, `AudioDevice` | `Device/` | Device enumeration, default devices, device changes. |
+| `DeviceCapabilityTester`, `DeviceProfile`, `DeviceProfileManager` | `Device/` | Interactive test-tone check of the rates a digital output really accepts (for S/PDIF, which cannot report its receiver), stored as profiles with Core Data. |
+| `PlaybackStatus` | `Core/` | Source, stream and device formats, exclusive or not, and the list of deviations. `isBitPerfect`, `summary` and `notes` are built from it. |
+| `PlaybackSettings` | `Core/` | Compatible mode and the maximum rate for digital outputs. |
+| `FormatDetector`, `FLACDecoder`, `ALACDecoder`, `PCMDecoder` | `Decoder/` | Detect the format and read metadata. Playback itself reads through `ExtAudioFile`. |
+| `PlaylistManager`, `Playlist`, `Track` | `Playlist/` | In-memory queue with next/previous, repeat and shuffle. Not wired to the engine: the app decides the next track and calls `setNextTrack(url:)`. |
+| `Log` | `Core/` | `os_log` categories under the subsystem `com.bitperfect.core`. |
+
+## Playing a file
+
+1. **Device.** The device given to `configure(device:)`, or else the current default output.
+2. **Format.** `ExtAudioFile` opens the file and reports its format. `ClientFormat` picks the PCM format it will be read in: the file's own sample format for WAV and AIFF, and the real source depth for FLAC and ALAC (a 24-bit FLAC is read as 24-bit, never as 16-bit).
+3. **Rate.** `DeviceCapabilityHelper` collects any limit, then `RatePolicy` picks the playback rate (see below). `SampleRateManager` sets the device to it and waits until the device confirms.
+4. **Exclusive mode.** The renderer takes hog mode, so the system mixer and other apps are out of the path.
+5. **Physical format.** `PhysicalFormat` sets the stream's physical format to the source depth, or else the narrowest wider one (padding is lossless). Only when the device has neither is the depth reduced, and the status reports it.
+6. **Pipeline.** The ring buffer is sized for `AudioConstants.decodeAheadSeconds`, the decoder prefills `AudioConstants.prefillSeconds`, and the output unit starts.
+7. **Status.** The renderer compares the file, the stream and what the device reports, and publishes a `PlaybackStatus`.
+
+## The sample rate policy
+
+Implemented in `RatePolicy` and tested in `RatePolicyTests`:
+
+1. Play at the file's native rate whenever the output accepts it, even when it could go higher.
+2. Never upsample by choice.
+3. Downsample only when the output, or a configured limit, forces it. Prefer the same family (176.4 → 88.2 kHz, 192 → 96 kHz); only when none exists, use the highest accepted rate below the file's.
+4. If the output accepts nothing at or below the file's rate, the lowest accepted rate is the only way to play it. That is an upsample forced by the output, and the status says so.
+
+Any rate other than the native one is converted on the decoder thread by `ExtAudioFile` at maximum converter quality, and reported as `.resampled(from:to:)`.
+
+## Honest status
+
+`PlaybackStatus` lists every `Deviation`. Those that change the samples make the track not bit-perfect:
+
+| Deviation | Breaks bit-perfect |
+|---|---|
+| `resampled(from:to:)` | yes |
+| `bitDepthReduced(from:to:)` | yes |
+| `sourceBitDepthUnknown` | yes (cannot be confirmed) |
+| `sharedMode` (system mixer in the path) | yes |
+| `builtInOutput` (built-in speakers or headphone jack apply processing) | yes |
+| `bitDepthPadded(from:to:)` (for example 24-bit in a 32-bit word) | no |
+| `fallback(reason:)` | no, the other deviations tell what changed |
+| `deviceVolume(percent:)`, `deviceMuted` | no, shown as notes |
+
+The status is evaluated again when the device changes under the track (rate, hog owner, volume, mute).
+
+## Real-time safety
+
+- The `StreamDecoder` thread does all disk reads, decoding and, when forced, rate conversion. It writes into a lock-free ring buffer that holds two seconds of audio, which also covers slow reads of cloud-synced files.
+- The render callback reads a plain `RenderContext` (C pointers only) and copies from the ring buffer. It takes no lock, allocates nothing, touches no Swift object and does no I/O.
+- If the buffer runs short before the end of the file, the callback outputs silence for the rest and counts an underrun. The engine logs the count when the track finishes.
+
+## Gapless playback
+
+- `setNextTrack(url:)` sets the track that follows the current one.
+- If both read into the same samples (same rate, bit depth, channel count and sample type, `ClientFormat.canFollow`), the renderer queues it and the decoder continues into it in the same ring buffer. The output never stops, and its first sample follows the last sample of the current track. `trackChangePublisher` sends `.gapless` when it is heard.
+- Otherwise, once the current track has ended, the engine reconfigures the output for the next one (a short silence) and sends `.reconfigured` with the new status. Tracks are never resampled to join them.
+
+## Lifecycle
+
+- **End of track:** with no next track, the engine stops, releases the output and publishes `.finished`. `resume()` then plays the track again from the start.
+- **Pause:** the output stays in exclusive mode for `exclusiveReleaseDelay` (60 s by default), then is released so other apps can play. Resuming takes it back and continues from the same position. `seek(to:)` while released moves the resume position.
+- **Device removed or switched off:** playback stops, the output is released and `errorPublisher` sends `deviceDisconnected(name:)`. The engine does not switch to another output by itself.
+- **Default output changed:** used for the next track when the engine was not holding a device. Holding hog mode can itself move the default output, so a change seen while playing is not taken as the user's choice.
+- **Stop or deinit:** hog mode is always released.
+
+## Threading
+
+| Thread | What runs there |
+|---|---|
+| Control queue (main by default) | Every public engine call, the publishers, the end-of-track poll, device notifications |
+| Decoder thread | `ExtAudioFile` reads, decoding, forced rate conversion, writing the ring buffer |
+| Real-time render thread | Copying from the ring buffer to the output |
+| Core Audio listener queues | Property changes, forwarded to the control queue |
+
+## Logging
+
+`Log` wraps `os_log` (available on macOS 10.15) with categories such as `engine`, `renderer`, `device` and `decoder` under the subsystem `com.bitperfect.core`. Nothing is logged from the render callback.
+
+## Tests
+
+`swift test` runs the `BitPerfectCoreTests` target. Synthetic WAV, AIFF, FLAC and ALAC files at 16 and 24 bit and 44.1 to 192 kHz are generated at test time (`Support/AudioFixture.swift`) and compared sample by sample with what the read path delivers. Other tests cover the rate policy, client and physical formats, the ring buffer, the stream decoder (including gapless joins), playback status and the playback lifecycle. Tests that need an output device skip themselves when there is none.
+
+What unit tests cannot cover (a real DAC, optical output, the 2012 Mac) is checked by hand; see [TESTING.md](TESTING.md).
+
+## Not supported
+
+- Lossy formats (MP3, AAC) and DSD.
+- More than the channels the file has: no upmixing or downmixing.
+- Any processing: no EQ, no volume in software, no crossfade.
