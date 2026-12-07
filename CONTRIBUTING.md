@@ -13,7 +13,7 @@ BitPerfectCore is an open-source project actively working toward v1.0. We welcom
 ### Prerequisites
 
 - macOS 10.15+ (Catalina)
-- Xcode 15.0+
+- Xcode 26.2 (to build for macOS 10.15: later versions require macOS 12 or later as the deployment target)
 - Swift 5.9+
 - Git
 - Familiarity with CoreAudio and audio programming
@@ -131,7 +131,7 @@ func configure(device: AudioDevice, sampleRate: Double) throws -> AudioStream
 - Proper error handling (no `try!`)
 
 **Performance:**
-- Audio thread must be lock-free
+- The render callback only copies memory: no locks, allocations, I/O, logging or Swift objects
 - Minimize allocations in hot paths
 - Profile performance-critical code
 - Document performance characteristics
@@ -272,24 +272,21 @@ Describe testing performed
 
 ### High Priority
 
-- CoreAudio HAL integration
-- Audio format decoders (FLAC, ALAC, DSD)
-- Sample rate matching implementation
-- Buffer management optimization
+- Bit-perfect verification at the DAC (loopback capture compared with the file)
+- Testing on more DACs, digital outputs and older Macs
 - Unit test coverage
+- Performance measurements (CPU, latency)
 
 ### Medium Priority
 
-- Metadata extraction
-- Gapless playback
-- Device hot-plug handling
-- Performance profiling
+- DSD (DSF, DFF), APE and WavPack support
+- Device capability profiles for S/PDIF outputs
 - Documentation improvements
 
 ### Future Enhancements
 
 - Multi-channel audio support
-- DSD native playback
+- Native DSD playback
 - Plugin architecture
 - Cross-platform support
 - Audio analysis tools
