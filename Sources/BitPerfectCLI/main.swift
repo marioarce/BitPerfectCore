@@ -96,8 +96,8 @@ struct BitPerfectCLI {
     }
     
     static func printVersion() {
-        print("BitPerfectCLI v0.4.0")
-        print("BitPerfectCore - Phase 4: Gapless Playback")
+        print("BitPerfectCLI v\(BPCInfo.version)")
+        print("BitPerfectCore: bit-perfect playback engine for macOS")
         print("Part of the Perfecta ecosystem")
     }
     
