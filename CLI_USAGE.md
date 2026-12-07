@@ -29,100 +29,87 @@ swift build
 swift run BitPerfectCLI play <file-path>
 ```
 
-Plays a single audio file with bit-perfect output.
+Plays one file through the default output, in exclusive (hog) mode, and exits when it ends.
 
-**Supported Formats:**
-- WAV (uncompressed PCM)
-- AIFF (uncompressed PCM)
-- FLAC (Free Lossless Audio Codec)
-- ALAC (Apple Lossless - .m4a)
+**Supported formats:** WAV, AIFF, FLAC and ALAC (`.m4a`). MP3 and AAC are recognised and refused.
 
-**Features:**
-- Automatic format detection
-- Metadata extraction and display
-- Sample rate matching
-- Exclusive mode (bit-perfect)
-- Format validation
+**What it shows:**
+- the file's format and metadata (title, artist, album, year when present);
+- the device, its current sample rate, and whether it supports the file's rate;
+- once playback starts, the playback status: bit-perfect or not, the file's format, the output's format, and any notes (for example the device volume).
 
-**Example:**
-```bash
-swift run BitPerfectCLI play ~/Music/track.flac
-```
-
-**Output:**
+**Example** (a 24-bit / 96 kHz FLAC on a USB DAC that supports 96 kHz; values are illustrative):
 ```
 🎵 Playing Audio File
 
-File: 01 London Philharmonic Orchestra - Time.flac
-Path: /Users/user/Music/01 London Philharmonic Orchestra - Time.flac
+File: 01 Track.flac
+Path: /Users/you/Music/01 Track.flac
 
 Format: FLAC (Lossless)
+Title: Track
 
-Using Device: MacBook Pro Speakers
-Manufacturer: Apple Inc.
+Using Device: USB DAC
+Manufacturer: Example Audio
 
 Audio Format:
-  Sample Rate: 44.1 kHz
-  Bit Depth: 16-bit
+  Sample Rate: 96.0 kHz
+  Bit Depth: 24-bit
   Channels: 2
-  Duration: 8:13
+  Duration: 5:12
 
-Device Sample Rate: 48.0 kHz
-⚠️  Configuring device to match file sample rate...
-✓ Device configured to 44.1 kHz
+Device Sample Rate: 44.1 kHz
+✓ The device supports the file's sample rate; the engine will switch to it
 
 ▶️  Starting playback...
 Press Ctrl+C to stop
 
 ✓ Exclusive mode enabled (bit-perfect)
+   File:   96.0 kHz / 24-bit
+   Output: 96.0 kHz / 24-bit
+
+✓ Playback complete
 ```
+
+When the output cannot play the file unchanged, the status says why, for example `⚠️  Exclusive mode enabled (downsampled 192.0 kHz → 96.0 kHz)` on an optical output limited to 96 kHz, or `⚠️  Exclusive mode enabled (built-in output applies processing)` on the Mac's speakers.
 
 ---
 
-### Play Playlist (Gapless)
+### Play Playlist
 
 ```bash
 swift run BitPerfectCLI playlist <file1> <file2> <file3> ...
 ```
 
-Plays multiple audio files with gapless transitions.
+Plays the files in order through the default output.
 
-**Features:**
-- Multi-file playback
-- Automatic format detection per track
-- Gapless transitions (architectural foundation)
-- Skip unsupported formats with warnings
-- Playlist summary with total duration
-- Track-by-track loading progress
+- Tracks that share a format (same sample rate, bit depth and channel count) follow each other with **no gap**: the output keeps running.
+- When the format changes, the output is **reconfigured** between the tracks, with a short silence. Tracks are never resampled to join them.
+- Missing or unsupported files are skipped with a warning.
 
-**Example:**
-```bash
-swift run BitPerfectCLI playlist track1.flac track2.wav track3.flac
-```
-
-**Output:**
+**Example** (values are illustrative):
 ```
 🎵 Playing Playlist
 
 Loading tracks...
-  1. Time [FLAC] (8:13)
-  2. On The Run [WAV] (3:31)
-  3. Any Colour You Like [WAV] (3:25)
+  1. Track One [FLAC, 24-bit, 96.0 kHz] (5:12)
+  2. Track Two [FLAC, 24-bit, 96.0 kHz] (4:03)
+  3. Track Three [FLAC, 16-bit, 44.1 kHz] (3:31)
 
 📋 Playlist: 3 tracks
-Total Duration: 15:09
+Total Duration: 12:46
+Tracks of the same format follow each other with no gap; a change of format reconfigures the output between tracks.
 
-Using Device: MacBook Pro Speakers
-Manufacturer: Apple Inc.
-
-▶️  Starting gapless playback...
+▶️  Starting playback...
 Press Ctrl+C to stop
 
-✓ Exclusive mode enabled (bit-perfect)
+▶️  1/3: 01 Track One.flac
+   ✓ Exclusive mode enabled (bit-perfect)
+▶️  2/3: 02 Track Two.flac (no gap)
+   ✓ Exclusive mode enabled (bit-perfect)
+▶️  3/3: 03 Track Three.flac (output reconfigured for its format)
+   ✓ Exclusive mode enabled (bit-perfect)
 
-🎵 Now Playing:
-  Track 1/3: Time
-  Artist: London Philharmonic Orchestra
+✓ Playlist complete
 ```
 
 ---
@@ -384,15 +371,10 @@ swift test
 4. **Script it**: Automate repetitive testing tasks
 5. **Watch for warnings**: Sample rate mismatches indicate issues
 
-## Future Enhancements
+## Not available yet
 
-Planned commands for future phases:
-
-- `play <file>` - Play an audio file (Phase 2)
-- `analyze <file>` - Analyze audio file format (Phase 3)
-- `benchmark` - Performance benchmarking (Phase 4)
-- `validate` - Bit-perfect validation (Phase 4)
-- `monitor` - Real-time audio monitoring (Phase 4)
+- `analyze <file>`: show a file's format without playing it.
+- `validate`: compare the samples sent to the output with the file (bit-perfect validation). Today this is covered by the unit tests, which compare what the read path delivers with the source sample by sample.
 
 ## Troubleshooting
 
@@ -422,6 +404,4 @@ The CLI is designed to complement unit tests:
 
 ---
 
-**Part of BitPerfectCore - Phase 1: Core Audio Foundation**  
-**Version:** 0.1.0  
-**Status:** Active Development
+**Part of BitPerfectCore**
