@@ -20,8 +20,9 @@ For audiophiles with high-quality DACs and headphones, these compromises are una
 BitPerfectCore provides:
 - **True bit-perfect playback** - What goes in is exactly what comes out
 - **Direct hardware access** - Bypass all system audio processing
-- **Sample rate matching** - No resampling, ever
+- **Native sample rate** - Never resampled by choice; when the output cannot play a rate, downsampled within the same family and reported
 - **Exclusive mode** - Complete control of the audio device
+- **Honest status** - Every difference between the file and the output is shown
 - **Professional reliability** - Rock-solid, glitch-free playback
 
 ## Core Values
@@ -76,7 +77,7 @@ Every architectural decision is evaluated through the lens of audio quality. If 
 Audio playback is real-time. The audio thread must be lock-free, deterministic, and efficient. No exceptions.
 
 ### Swift-Native
-Modern Swift idioms, type safety, and async/await support. This is a Swift-first framework for the modern macOS ecosystem.
+Modern Swift idioms, type safety, and Combine publishers that also work on macOS 10.15. This is a Swift-first framework for the modern macOS ecosystem.
 
 ### Modular Design
 Clean separation of concerns. Each component has a single responsibility and can be tested in isolation.
@@ -86,26 +87,29 @@ Transparency in implementation matches transparency in audio reproduction. Open 
 
 ## Success Metrics
 
+These are the goals. ✅ marks the ones met today.
+
 ### Technical Success
-- ✅ Verified bit-perfect output (loopback testing)
-- ✅ < 5% CPU usage during playback
-- ✅ < 10ms latency
-- ✅ Zero buffer underruns
-- ✅ Support for all major lossless formats
-- ✅ 90%+ test coverage
+- ✅ Support for the major lossless formats (FLAC, ALAC, WAV, AIFF) at their real bit depth
+- ✅ Read path verified sample by sample in the unit tests
+- Verified bit-perfect output at the DAC (loopback testing)
+- < 5% CPU usage during playback
+- < 10ms latency
+- Zero buffer underruns
+- 90%+ test coverage
 
 ### Community Success
-- ✅ Active development and maintenance
-- ✅ Growing user base
-- ✅ Community contributions
-- ✅ Positive feedback from audiophiles
-- ✅ Adoption by other projects
+- Active development and maintenance
+- Growing user base
+- Community contributions
+- Positive feedback from audiophiles
+- Adoption by other projects
 
 ### Ecosystem Success
 - ✅ Powers Perfecta music player
-- ✅ Used by third-party applications
-- ✅ Recognized as the standard for macOS audio
-- ✅ Influences other audio projects
+- Used by third-party applications
+- Recognized as the standard for macOS audio
+- Influences other audio projects
 
 ## The Perfecta Ecosystem
 
@@ -194,5 +198,5 @@ BitPerfectCore is more than code - it's a commitment to audio quality and a pass
 ---
 
 **Author:** Mario Alberto Arce - Costa Rica 🇨🇷  
-**Last Updated:** June 2026  
+**Last Updated:** December 2026  
 **Status:** Active Development (v0.5.0)
