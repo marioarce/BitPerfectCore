@@ -1,8 +1,46 @@
-# Production Testing & Refinement
+# Testing BitPerfectCore
 
-## Testing Strategy
+## How it is tested today
 
-This document tracks production testing results and refinements for BitPerfectCore.
+### Unit tests
+
+```bash
+swift test
+```
+
+101 tests (December 2026). Synthetic files are generated at test time (`Tests/BitPerfectCoreTests/Support/AudioFixture.swift`), so no audio files are stored in the repository.
+
+| Test file | What it checks |
+|---|---|
+| `BitExactReadPathTests` | WAV, AIFF, FLAC and ALAC at 16 and 24 bit, 44.1 to 192 kHz: the read path delivers every sample unchanged |
+| `StreamDecoderTests` | The decoder thread delivers every sample unchanged, reaches the end cleanly, decodes again after a stop, and continues into a queued file with no gap |
+| `RingBufferTests` | The lock-free ring buffer, including a concurrent writer and reader |
+| `ClientFormatTests` | The format a file is read in, and which files can follow each other with no gap |
+| `PhysicalFormatTests` | The physical stream format chosen for a source depth |
+| `RatePolicyTests` | The sample rate policy |
+| `PlaybackStatusTests` | Every deviation, `isBitPerfect`, summaries and notes |
+| `GaplessPlaybackTests` | Gapless and reconfigured transitions on the real output |
+| `PlaybackLifecycleTests` | End of track, long pause release, seek while released, on the real output |
+| `AudioDeviceTests`, `AudioDeviceManagerTests`, `SampleRateManagerTests`, `BitPerfectErrorTests` | Devices, rates and errors |
+
+Tests that need an output device skip themselves when there is none, and FLAC tests skip when the system cannot encode FLAC. Quit any app that holds the output in exclusive mode (for example Perfecta) before running them: macOS then reports no default output.
+
+### Smoke tests
+
+```bash
+./test_suite.sh                    # build and unit tests
+./test_suite.sh ~/Music/test.flac  # also play a file through the CLI
+```
+
+### On real hardware
+
+Unit tests cannot cover a real DAC, an optical output or an older Mac. Those checks are done by hand with `BitPerfectCLI` and Perfecta: the format matrix over USB, rate changes between tracks, long playback, track end and pauses, unplugging the DAC, the optical output's limits, and macOS 10.15.8 on a MacBook Pro mid 2012. A full session with a Cambridge Audio CXA81 is planned.
+
+---
+
+## January 2026 production testing (historical)
+
+The log below is kept as a record. It describes the engine of January 2026: `GaplessEngine` and the IOProc renderer it mentions were removed in December 2026, and the gapless transitions it lists were not gapless (the device was stopped and restarted between tracks).
 
 ## Test Plan
 
