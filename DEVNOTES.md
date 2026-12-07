@@ -3,37 +3,37 @@
 This document contains critical design decisions, business rules, and technical notes for future developers working on BitPerfectCore.
 
 ## Table of Contents
-1. [Memory Management](#memory-management)
-2. [Real-Time Audio Threading](#real-time-audio-threading)
-3. [Buffer Management Strategy](#buffer-management-strategy)
-4. [Exclusive Mode (Hog Mode)](#exclusive-mode-hog-mode)
-5. [Sample Rate Matching](#sample-rate-matching)
-6. [Gapless Playback](#gapless-playback)
-7. [Format Detection](#format-detection)
-8. [Error Handling Philosophy](#error-handling-philosophy)
+1. [Real-Time Audio Threading](#real-time-audio-threading)
+2. [TRUE Bit-Perfect Data Flow](#true-bit-perfect-data-flow)
+3. [Exclusive Mode (Hog Mode)](#exclusive-mode-hog-mode)
+4. [Sample Rate Policy](#sample-rate-policy)
+5. [Gapless Playback](#gapless-playback)
+6. [Format Detection](#format-detection)
+7. [Error Handling Philosophy](#error-handling-philosophy)
 
 ---
 
-## Memory Management
+## Real-Time Audio Threading
 
-### AudioBuffer: AVAudioPCMBuffer Wrapper
+### Render Callback Requirements
 
-**Decision:** Use `AVAudioPCMBuffer` internally instead of manual `AudioBufferList` management.
+**Critical:** the AUHAL render callback runs on a real-time thread. If it misses its deadline, the output glitches.
 
-**Rationale:**
-- Initial implementation used manual `UnsafeMutableRawPointer` allocation
-- Encountered bus errors and memory corruption issues
-- `AVAudioPCMBuffer` provides automatic memory management and safety
+**Rules:**
+1. **No allocations**
+2. **No locks**, not even short ones: a lock held by a preempted thread can block the audio thread for a whole time slice
+3. **No I/O, no decoding, no logging**
+4. **No Swift objects**: touching one can retain or release it, which can take a lock
+5. **Deterministic**: copy memory and return
 
-**Trade-offs:**
-- ✅ Safer: Automatic allocation/deallocation
-- ✅ Stable: No memory corruption
-- ✅ Integrated: Works seamlessly with AVFoundation
-- ❌ Overhead: Slightly higher memory usage (~5-10%)
+**Implementation:**
+- `StreamDecoder` runs on its own thread. It reads and decodes with `ExtAudioFileRead` (and converts the rate there when the output forces it), and writes into a lock-free single-producer, single-consumer ring buffer (`CBitPerfectAtomics`, C11 atomics) sized for `AudioConstants.decodeAheadSeconds` (2 s).
+- The render callback receives a `RenderContext` that holds only C pointers. It copies from the ring buffer to the output buffer and updates atomic counters (frames played, underruns, end of stream).
+- If the ring runs short before the end, the callback outputs silence for the rest and counts an underrun; the engine logs the count when the track finishes.
 
-**Location:** `Sources/BitPerfectCore/Core/AudioBuffer.swift`
+**Location:** `Sources/BitPerfectCore/Renderer/AudioUnitRenderer.swift`, `StreamDecoder.swift`, `LockFree.swift`, `Sources/CBitPerfectAtomics/`
 
-**Business Rule:** Never allocate buffers in the real-time audio thread. All buffers must be pre-allocated in the BufferManager pool.
+**Business Rule:** nothing but memory copies on the audio thread. Anything else goes on the decoder thread or the control queue.
 
 ---
 
@@ -49,96 +49,31 @@ Audio File (16/24-bit PCM)
     ↓
 ExtAudioFileRead (native format) ← Client format = File format
     ↓
-AudioUnit Input (native format) ← Stream format = File format
+Ring buffer → AudioUnit Input (native format)
     ↓
-Hardware Output (native format) ← Device format = File format
+Hardware Output ← Physical format = File bit depth, device rate = File rate
 ```
 
 **Compressed Lossless (FLAC, ALAC):**
 ```
 FLAC/ALAC File (compressed)
     ↓
-ExtAudioFileRead (decompresses to PCM) ← Original PCM specs preserved
+ExtAudioFileRead (decompresses to PCM) ← Client depth = real source depth
     ↓
-AudioUnit Input (native PCM)
+Ring buffer → AudioUnit Input (native PCM)
     ↓
 Hardware Output (native PCM)
 ```
 
 ### Critical Design Decisions
 
-1. **Abandoned AVAudioFile** — always converts to 32-bit float (`processingFormat`)
-2. **Abandoned CoreAudio HAL IOProc for single-track** — incompatible with AVAudioFile's buffer management
-3. **Use ExtAudioFileRead directly** — zero-conversion path from file to AudioUnit
-4. **Exclusive mode (hog mode)** — prevents system mixing and processing
+1. **Abandoned AVAudioFile**: it always converts to 32-bit float (`processingFormat`).
+2. **Use ExtAudioFileRead directly**: zero-conversion path from file to AudioUnit. `ClientFormat` chooses the client format; for FLAC and ALAC it takes the real source depth from the file's format flags, because `mBitsPerChannel` is 0 for compressed formats and a 16-bit fallback truncated 24-bit files.
+3. **Set the physical format**: the device's stream format is the virtual format apps hand to the HAL (usually 32-bit float). `PhysicalFormat` sets the physical format, which decides the bit depth on the wire.
+4. **Exclusive mode (hog mode)**: prevents system mixing and processing.
+5. **Report, don't assume**: `PlaybackStatus` compares the file, the stream and what the device reports after configuration, and lists every deviation.
 
-**Location:** `Sources/BitPerfectCore/Renderer/AudioUnitRenderer.swift`
-
----
-
-## Real-Time Audio Threading
-
-### IOProc Callback Requirements
-
-**Critical:** The IOProc callback runs on a real-time thread with strict timing requirements.
-
-**Rules:**
-1. **No Allocations:** Never allocate memory in IOProc
-2. **No Locks (if possible):** Minimize lock contention (< 1μs)
-3. **No Blocking:** Never block or wait
-4. **Deterministic:** All operations must be O(1)
-5. **No Exceptions:** Never throw or catch exceptions
-
-**Implementation:**
-```swift
-// IOProc callback in AudioRenderer
-private func renderCallback(
-    outputData: UnsafeMutablePointer<AudioBufferList>?,
-    outputTime: UnsafePointer<AudioTimeStamp>?
-) -> OSStatus {
-    // 1. Dequeue buffer (O(1), lock-protected)
-    // 2. Copy data to output (memcpy)
-    // 3. Release buffer (O(1), lock-protected)
-    // 4. Return immediately
-}
-```
-
-**Location:** `Sources/BitPerfectCore/Renderer/AudioRenderer.swift`
-
-**Business Rule:** If IOProc takes > 10ms, audio glitches (buffer underruns) will occur. Target: < 1ms per callback.
-
----
-
-## Buffer Management Strategy
-
-### Buffer Pool Pattern
-
-**Decision:** Pre-allocate all buffers at initialization, never during playback.
-
-**Design:**
-- **Pool Size:** Default 8 buffers
-- **Buffer Size:** 0.1 seconds of audio (sample rate dependent)
-- **Total Buffering:** ~800ms at 44.1kHz
-- **Queue Type:** FIFO (First In, First Out)
-
-**Calculation:**
-```
-bufferDuration = bufferSize / sampleRate
-totalBuffering = bufferDuration * poolSize
-
-Example (44.1kHz):
-bufferDuration = 4410 frames / 44100 Hz = 0.1s
-totalBuffering = 0.1s * 8 = 0.8s
-```
-
-**Thread Safety:**
-- `NSLock` chosen over `DispatchQueue` for lower overhead
-- Lock held for minimal time (< 1μs typical)
-- Two threads: Feeder thread (enqueue) and IOProc thread (dequeue)
-
-**Location:** `Sources/BitPerfectCore/Core/BufferManager.swift`
-
-**Business Rule:** Pool size must provide at least 500ms of buffering to prevent underruns during CPU spikes.
+**Location:** `Sources/BitPerfectCore/Renderer/`, `Sources/BitPerfectCore/Device/PhysicalFormat.swift`, `Sources/BitPerfectCore/Core/PlaybackStatus.swift`
 
 ---
 
@@ -168,82 +103,59 @@ AudioObjectSetPropertyData(
 ```
 
 **Fallback:**
-- If hog mode fails (`kAudioHardwareIllegalOperationError`), continue in shared mode
-- User is notified via `isExclusiveMode` property
-- Playback still works, but not bit-perfect
+- If hog mode fails, playback continues in shared mode
+- The playback status reports `.sharedMode`, so the track is not labelled bit-perfect
 
-**Location:** `Sources/BitPerfectCore/Renderer/AudioRenderer.swift`
+**Release:**
+- Released on stop, at the end of the last track, when the engine is released, and after `exclusiveReleaseDelay` (60 s) paused. Resume takes it back.
+- Holding hog mode makes macOS move the default output to another device. The engine therefore ignores default-output changes seen while it holds the device.
 
-**Business Rule:** Always attempt exclusive mode, but never fail playback if unavailable. Graceful degradation is preferred.
+**Location:** `Sources/BitPerfectCore/Renderer/AudioUnitRenderer.swift`, `Sources/BitPerfectCore/Engine/BitPerfectEngine.swift`
+
+**Business Rule:** Always attempt exclusive mode, but never fail playback if unavailable, and always say so.
 
 ---
 
-## Sample Rate Matching
+## Sample Rate Policy
 
 ### Device Sample Rate Configuration
 
-**Decision:** Match device sample rate to file sample rate for bit-perfect playback.
+**Decision:** Play at the file's native rate. Convert only when the output forces it, and report it.
 
-**Why:**
-- Sample rate conversion introduces artifacts
-- Bit-perfect requires no processing
-- Device must output at file's native rate
+**Policy** (`RatePolicy`):
+1. Native rate whenever the output accepts it, even when it could go higher
+2. Never upsample by choice
+3. Downsample only when the output or a configured limit forces it; prefer the same family (176.4 → 88.2 kHz, 192 → 96 kHz), else the highest accepted rate below the file's
+4. If nothing at or below the file's rate is accepted, the lowest accepted rate (a forced upsample, reported as such)
 
-**Implementation Strategy:**
-```swift
-// 1. Get file sample rate
-let fileSampleRate = 44100.0
+**Limits applied first** (`DeviceCapabilityHelper`): compatible mode for digital outputs, a verified device profile, a limit learned in this session.
 
-// 2. Check if device supports it
-if device.supports(sampleRate: fileSampleRate) {
-    // 3. Configure device
-    try sampleRateManager.setDeviceSampleRate(device, to: fileSampleRate)
-}
-```
+**Configuration:** `SampleRateManager` sets the nominal rate and waits on a property listener (`PropertyWait`) until the device reports it, with a timeout, instead of sleeping. The listener queue runs at the caller's quality of service, to avoid a priority inversion when the caller is the main thread.
 
-**Lenient Matching:**
-- If device can't change rate, warn but continue
-- Some devices (e.g., USB DACs) have fixed rates
-- Better to play with conversion than fail completely
+**Conversion:** when forced, `ExtAudioFile` converts on the decoder thread at maximum converter quality, and the status reports `.resampled(from:to:)`.
 
-**Location:** `Sources/BitPerfectCore/Device/SampleRateManager.swift`
+**Location:** `Sources/BitPerfectCore/Device/RatePolicy.swift`, `DeviceCapabilityHelper.swift`, `SampleRateManager.swift`, `PropertyWait.swift`
 
-**Business Rule:** Sample rate matching is best-effort. Warn user if mismatch occurs, but don't block playback.
+**Business Rule:** never resample silently.
 
 ---
 
 ## Gapless Playback
 
-### Buffer Timing Strategy
+### One Stream for Tracks of the Same Format
 
-**Decision:** Dynamic sleep calculation based on sample rate and buffer size.
+**Decision:** join tracks in the decoder, not by restarting the output.
 
-**Problem:**
-- Fixed sleep (50ms) doesn't adapt to different sample rates
-- Too short = CPU waste, too long = buffer starvation
+**How:**
+1. The app calls `setNextTrack(url:)` while a track plays.
+2. If `ClientFormat.canFollow` says both read into the same samples (rate, bit depth, channel count, integer or float), the renderer opens the next file and queues it on the `StreamDecoder`.
+3. When the current file ends, the decoder continues with the queued one in the same ring buffer, so its first frame follows the last frame of the current file. Frames are counted in one sequence; `joinFrame` records where the next file starts.
+4. The engine sees the played-frame counter pass `joinFrame`, makes the next file current, and publishes `.gapless`.
+5. If the formats differ, nothing is queued. When the current track ends, the engine starts the next one through the normal path (device reconfigured, a short silence) and publishes `.reconfigured`.
 
-**Solution:**
-```swift
-// Calculate sleep time as 80% of buffer duration
-let bufferDuration = Double(bufferSize) / sampleRate
-let sleepTime = bufferDuration * 0.8 * 1_000_000_000 // nanoseconds
-try await Task.sleep(nanoseconds: UInt64(sleepTime))
-```
+**Location:** `Sources/BitPerfectCore/Engine/BitPerfectEngine.swift`, `Sources/BitPerfectCore/Renderer/StreamDecoder.swift`
 
-**Why 80%:**
-- Provides 20% safety margin
-- Prevents buffer underruns
-- Allows for CPU scheduling jitter
-
-**Track Transitions:**
-1. Detect current track finished (`currentFrame >= file.length`)
-2. Clear buffers to prevent bleed
-3. Load next track
-4. Continue playback seamlessly
-
-**Location:** `Sources/BitPerfectCore/Engine/GaplessEngine.swift`
-
-**Business Rule:** Buffer timing must adapt to sample rate. Never use fixed sleep durations in audio code.
+**Business Rule:** never resample or convert a track to make it join the previous one.
 
 ---
 
@@ -251,18 +163,15 @@ try await Task.sleep(nanoseconds: UInt64(sleepTime))
 
 ### File Format Detection Strategy
 
-**Decision:** Magic number detection + file extension fallback.
+**Decision:** detect by file extension; tell ALAC from AAC by the codec inside the `.m4a`.
 
 **Supported Formats:**
-- **FLAC:** Magic bytes `fLaC` at offset 0
-- **ALAC:** M4A container with `alac` codec
-- **WAV:** RIFF header with `WAVE` format
-- **AIFF:** FORM header with `AIFF` type
+- **FLAC:** `.flac`
+- **ALAC:** `.m4a` whose codec is Apple Lossless (an `.m4a` with AAC is refused)
+- **WAV:** `.wav`
+- **AIFF:** `.aiff`, `.aif`
 
-**Detection Order:**
-1. Check magic bytes (most reliable)
-2. Check file extension (fallback)
-3. Return `.unknown` if neither matches
+MP3 and AAC are recognised and refused: only lossless formats are supported.
 
 **Decoder Selection:**
 ```swift
@@ -271,6 +180,8 @@ guard let decoder = detector.decoder(for: format) else {
     throw BitPerfectError.unsupportedFormat
 }
 ```
+
+The decoders read metadata; playback itself reads through `ExtAudioFile`.
 
 **Location:** `Sources/BitPerfectCore/Decoder/FormatDetector.swift`
 
@@ -291,9 +202,9 @@ guard let decoder = detector.decoder(for: format) else {
    - ✅ Notify user via `isExclusiveMode` flag
    - ❌ Don't throw error
 
-2. **Sample Rate Mismatch:**
-   - ✅ Warn user
-   - ✅ Continue playback (with conversion)
+2. **Sample Rate Not Supported:**
+   - ✅ Play at the rate the policy chooses
+   - ✅ Report the conversion in the playback status
    - ❌ Don't block playback
 
 3. **Invalid File in Playlist:**
@@ -303,8 +214,13 @@ guard let decoder = detector.decoder(for: format) else {
 
 4. **Buffer Underrun:**
    - ✅ Fill with silence
-   - ✅ Log warning
+   - ✅ Count it, and log the count when the track ends
    - ❌ Don't crash
+
+5. **Output Disconnected:**
+   - ✅ Stop and release the output
+   - ✅ Publish `deviceDisconnected(name:)`
+   - ❌ Don't switch to another output by itself
 
 **Error Types:**
 - **Fatal:** Device not found, initialization failure
@@ -313,7 +229,7 @@ guard let decoder = detector.decoder(for: format) else {
 
 **Location:** `Sources/BitPerfectCore/Core/BitPerfectError.swift`
 
-**Business Rule:** User experience > technical purity. Always prefer working playback over perfect playback.
+**Business Rule:** Always prefer working playback over no playback, and always tell the user when it is not perfect.
 
 ---
 
@@ -350,17 +266,14 @@ private var currentTrackIndex: Int        // Current position
 
 ### Benchmarks
 
-**Buffer Operations:**
-- Enqueue: < 1μs
-- Dequeue: < 1μs
-- Lock contention: < 1μs
+These are targets; they have not been measured yet.
 
-**IOProc Callback:**
+**Render Callback:**
 - Total time: < 1ms (target)
-- Maximum: < 10ms (hard limit)
+- No locks, allocations or I/O (enforced by design)
 
 **Memory:**
-- Buffer pool: ~2-4 MB (8 buffers × 0.1s × 44.1kHz × 16-bit × 2ch)
+- Ring buffer: 2 s of audio in the client format (a few MB at 192 kHz)
 - Per-track metadata: < 1 KB
 - Total overhead: < 10 MB
 
@@ -396,7 +309,7 @@ private var currentTrackIndex: Int        // Current position
    - Rapid skip forward/backward
    - Shuffle toggle during playback
 
-**Location:** `TESTING.md`, `PRODUCTION_TESTING.md`
+**Location:** `TESTING.md`, `docs/internal/PRODUCTION_TESTING.md`
 
 ---
 
@@ -430,20 +343,20 @@ private var currentTrackIndex: Int        // Current position
 
 ### Things to Avoid
 
-1. ❌ **Allocating in IOProc:** Will cause glitches
-2. ❌ **Long locks:** Will cause underruns
-3. ❌ **Blocking I/O:** Will stall playback
-4. ❌ **Throwing in callbacks:** Will crash
-5. ❌ **Fixed sleep times:** Won't adapt to sample rates
-6. ❌ **Manual memory management:** Risk of corruption
-7. ❌ **Ignoring format mismatches:** Will cause artifacts
+1. ❌ **Allocating in the render callback:** Will cause glitches
+2. ❌ **Any lock in the render callback:** Will cause underruns
+3. ❌ **Blocking I/O or decoding in the render callback:** Will stall playback
+4. ❌ **Touching Swift objects in the render callback:** Retain/release can lock
+5. ❌ **Sleeping to wait for a device:** Wait on a property listener instead
+6. ❌ **Logging from the render callback:** `os_log` can block
+7. ❌ **Ignoring format mismatches:** Will cause artifacts; report them in the status
 8. ❌ **Failing on warnings:** Reduces usability
 
 ---
 
 ## Contact & Maintenance
 
-**Last Updated:** June 2026  
+**Last Updated:** December 2026  
 **Maintainer:** Mario Alberto Arce  
 **Version:** 0.5.0
 
