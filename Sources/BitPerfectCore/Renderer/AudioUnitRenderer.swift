@@ -72,6 +72,10 @@ public final class AudioUnitRenderer {
     private let framesPlayed = AtomicInt64(0)
     private let underruns = AtomicInt64(0)
     private let endOfStream = AtomicInt64(0)
+    /// The levels of the decoded audio, by stream frame; nil for a format it can't read.
+    private var levelMeter: LevelMeter?
+    /// 1 while levels are measured. Shared with the decoder; set by the engine.
+    let metering = AtomicInt64(0)
     
     /// Called when playback is found to fail at the configured format, with a reason and
     /// the position to resume from. Nothing calls it at the moment: silence detection on
@@ -95,6 +99,14 @@ public final class AudioUnitRenderer {
             frames = min(frames, current.clientFrames)
         }
         return Double(frames) / fileFormat.mSampleRate
+    }
+
+    /// The left and right levels of what the output is playing now (the RMS of its
+    /// ~20 ms block), or nil while metering is off, the output is stopped or nothing was
+    /// measured for this point yet.
+    public func channelLevels() -> ChannelLevels? {
+        guard isRunning, metering.value == 1, let meter = levelMeter else { return nil }
+        return meter.levels(at: framesPlayed.value, window: 1)
     }
 
     /// The file playing now.
@@ -543,7 +555,12 @@ public final class AudioUnitRenderer {
         
         self.ring = ring
         self.renderContext = context
-        self.decoder = StreamDecoder(file: file, format: format, ring: ring, endOfStream: endOfStream)
+        let meter = LevelMeter(format: format)
+        if meter == nil {
+            Log.renderer.debug("No channel levels for this format")
+        }
+        self.levelMeter = meter
+        self.decoder = StreamDecoder(file: file, format: format, ring: ring, endOfStream: endOfStream, levelMeter: meter, metering: metering)
         Log.renderer.debug("Playback buffer: \(frames) frames (\(AudioConstants.decodeAheadSeconds)s)")
     }
     

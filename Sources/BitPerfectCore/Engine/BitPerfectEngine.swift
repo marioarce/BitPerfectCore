@@ -106,6 +106,22 @@ public final class BitPerfectEngine {
         nextURL
     }
     
+    /// Measures the left and right levels of the decoded audio, for a level display.
+    /// Off by default; off, it costs nothing. The measuring runs on the decoder thread,
+    /// never the render callback. Takes effect at once.
+    public var isChannelMeteringEnabled = false {
+        didSet {
+            audioUnitRenderer?.metering.value = isChannelMeteringEnabled ? 1 : 0
+        }
+    }
+
+    /// The left and right levels of what is playing now, roughly (the RMS of ~20 ms). Nil when metering is off, while paused or stopped, and for a format that
+    /// can't be measured. Cheap enough to call many times a second.
+    public func channelLevels() -> ChannelLevels? {
+        guard isChannelMeteringEnabled else { return nil }
+        return audioUnitRenderer?.channelLevels()
+    }
+
     public var currentTime: TimeInterval {
         if let renderer = audioUnitRenderer {
             return renderer.currentPosition
@@ -369,6 +385,7 @@ public final class BitPerfectEngine {
         
         // Create AudioUnitRenderer for TRUE bit-perfect playback
         let renderer = AudioUnitRenderer()
+        renderer.metering.value = isChannelMeteringEnabled ? 1 : 0
         renderer.onPlaybackFailure = { [weak self, weak renderer] reason, currentPosition in
             guard let self = self, let renderer = renderer else { return }
             self.retryAfterPlaybackFailure(renderer: renderer, device: device, url: url, reason: reason, position: currentPosition)

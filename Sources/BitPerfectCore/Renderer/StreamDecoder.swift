@@ -46,6 +46,11 @@ final class StreamDecoder: @unchecked Sendable {
     private let exited = DispatchSemaphore(value: 0)
     private let wake = DispatchSemaphore(value: 0)
 
+    /// Measures the left and right levels of what is decoded while `metering` is 1, for
+    /// a level display. Nil when the format can't be measured.
+    private let levelMeter: LevelMeter?
+    private let metering: AtomicInt64?
+
     /// The last read error, if any. Written by the decoder thread, read after `stop`.
     private(set) var readError: OSStatus = noErr
 
@@ -55,8 +60,12 @@ final class StreamDecoder: @unchecked Sendable {
     ///   - ring: The buffer to fill; its capacity must be a whole number of frames.
     ///   - endOfStream: Set to 1 when the file is fully decoded and nothing follows it.
     ///   - startFrame: The stream frame of the file's current read position.
-    init(file: ExtAudioFileRef, format: AudioStreamBasicDescription, ring: RingBuffer, endOfStream: AtomicInt64, startFrame: Int64 = 0) {
+    ///   - levelMeter: Where decoded audio's levels go, while `metering` is 1.
+    ///   - metering: 1 to measure levels, 0 to skip it (no cost).
+    init(file: ExtAudioFileRef, format: AudioStreamBasicDescription, ring: RingBuffer, endOfStream: AtomicInt64, startFrame: Int64 = 0, levelMeter: LevelMeter? = nil, metering: AtomicInt64? = nil) {
         self.file = file
+        self.levelMeter = levelMeter
+        self.metering = metering
         self.ring = ring
         self.bytesPerFrame = Int(format.mBytesPerFrame)
         self.channels = format.mChannelsPerFrame
@@ -187,6 +196,11 @@ final class StreamDecoder: @unchecked Sendable {
             }
             // The room was checked above and only this thread writes, so it all fits.
             ring.write(scratch, count: Int(frames) * bytesPerFrame)
+            // Levels for a display, from samples already in memory: a few comparisons
+            // per frame on this thread, nothing on the render thread
+            if let meter = levelMeter, metering?.value == 1 {
+                meter.measure(scratch, frames: Int(frames), startFrame: framesWritten)
+            }
             total += Int(frames)
             framesWritten += Int64(frames)
         }
