@@ -22,8 +22,8 @@ struct bp_level_meter {
     int64_t next_frame;
     int64_t block;
     uint32_t block_filled;
-    float peak_left;
-    float peak_right;
+    double sum_left;
+    double sum_right;
 };
 
 bp_level_meter *bp_level_meter_create(uint32_t channels,
@@ -125,19 +125,23 @@ static float sample_at(const bp_level_meter *meter, const uint8_t *p) {
     return (float)((double)value / full_scale);
 }
 
-static uint16_t to_level(float peak) {
-    if (!(peak > 0.0f)) return 0;          // also NaN
-    if (peak >= 1.0f) return 65535;
-    return (uint16_t)lrintf(peak * 65535.0f);
+static uint16_t to_level(float level) {
+    if (!(level > 0.0f)) return 0;          // also NaN
+    if (level >= 1.0f) return 65535;
+    return (uint16_t)lrintf(level * 65535.0f);
 }
 
 static void store_block(bp_level_meter *meter) {
-    if (meter->block < 0 || meter->block >= 0xFFFFFFFFLL) {
+    if (meter->block < 0 || meter->block >= 0xFFFFFFFFLL || meter->block_filled == 0) {
         return;
     }
+    // RMS: how loud the block sounds, which moves with the music far more than its
+    // peak, which most recordings keep near full scale
+    float rms_left = (float)sqrt(meter->sum_left / meter->block_filled);
+    float rms_right = (float)sqrt(meter->sum_right / meter->block_filled);
     uint64_t packed = ((uint64_t)(meter->block + 1) << 32)
-        | ((uint64_t)to_level(meter->peak_left) << 16)
-        | (uint64_t)to_level(meter->peak_right);
+        | ((uint64_t)to_level(rms_left) << 16)
+        | (uint64_t)to_level(rms_right);
     atomic_store_explicit(&meter->table[meter->block % meter->slots], packed, memory_order_release);
 }
 
@@ -148,26 +152,26 @@ void bp_level_meter_measure(bp_level_meter *meter, const void *samples, size_t f
     if (start_frame != meter->next_frame) {
         // A seek: what was gathered belongs elsewhere
         meter->block = start_frame / meter->block_frames;
-        meter->block_filled = (uint32_t)(start_frame % meter->block_frames);
-        meter->peak_left = 0;
-        meter->peak_right = 0;
+        meter->block_filled = 0;
+        meter->sum_left = 0;
+        meter->sum_right = 0;
     }
     const uint8_t *p = samples;
     size_t frame_bytes = (size_t)meter->bytes_per_sample * meter->channels;
     bool stereo = meter->channels >= 2;
     for (size_t i = 0; i < frames; i++) {
-        float left = fabsf(sample_at(meter, p));
-        float right = stereo ? fabsf(sample_at(meter, p + meter->bytes_per_sample)) : left;
-        if (left > meter->peak_left) meter->peak_left = left;
-        if (right > meter->peak_right) meter->peak_right = right;
+        double left = sample_at(meter, p);
+        double right = stereo ? sample_at(meter, p + meter->bytes_per_sample) : left;
+        meter->sum_left += left * left;
+        meter->sum_right += right * right;
         p += frame_bytes;
         meter->block_filled += 1;
-        if (meter->block_filled >= meter->block_frames) {
+        if ((start_frame + (int64_t)i + 1) % meter->block_frames == 0) {
             store_block(meter);
             meter->block += 1;
             meter->block_filled = 0;
-            meter->peak_left = 0;
-            meter->peak_right = 0;
+            meter->sum_left = 0;
+            meter->sum_right = 0;
         }
     }
     meter->next_frame = start_frame + (int64_t)frames;

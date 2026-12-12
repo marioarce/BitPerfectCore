@@ -1,10 +1,10 @@
 import Foundation
 
-/// How loud the left and right channels are at the frame being played, as peaks from
-/// 0 (silence) to 1 (full scale).
+/// How loud the left and right channels are at the frame being played, as RMS levels
+/// from 0 (silence) to 1 (a full-scale square wave).
 ///
-/// Meant for a level display, not for measurement: each value is the peak of a few
-/// tens of milliseconds of audio, measured by the decoder thread (never the render
+/// Meant for a level display, not for measurement: each value is the RMS of about
+/// 20 ms of audio, measured by the decoder thread (never the render
 /// callback) and looked up at the frame the output is playing. A mono file gives the
 /// same value on both sides; with more than two channels, the first two are used.
 public struct ChannelLevels: Equatable, Sendable {

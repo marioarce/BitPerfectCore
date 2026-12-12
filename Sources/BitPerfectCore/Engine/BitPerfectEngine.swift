@@ -115,8 +115,7 @@ public final class BitPerfectEngine {
         }
     }
 
-    /// The left and right levels of what is playing now, roughly (peaks of the last
-    /// ~60 ms). Nil when metering is off, while paused or stopped, and for a format that
+    /// The left and right levels of what is playing now, roughly (the RMS of ~20 ms). Nil when metering is off, while paused or stopped, and for a format that
     /// can't be measured. Cheap enough to call many times a second.
     public func channelLevels() -> ChannelLevels? {
         guard isChannelMeteringEnabled else { return nil }

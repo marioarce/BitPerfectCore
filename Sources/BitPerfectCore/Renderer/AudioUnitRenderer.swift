@@ -101,12 +101,12 @@ public final class AudioUnitRenderer {
         return Double(frames) / fileFormat.mSampleRate
     }
 
-    /// The left and right levels of what the output is playing now (the loudest of the
-    /// last ~60 ms), or nil while metering is off, the output is stopped or nothing was
+    /// The left and right levels of what the output is playing now (the RMS of its
+    /// ~20 ms block), or nil while metering is off, the output is stopped or nothing was
     /// measured for this point yet.
     public func channelLevels() -> ChannelLevels? {
         guard isRunning, metering.value == 1, let meter = levelMeter else { return nil }
-        return meter.levels(at: framesPlayed.value, window: Int64(fileFormat.mSampleRate * 0.06))
+        return meter.levels(at: framesPlayed.value, window: 1)
     }
 
     /// The file playing now.

@@ -12,8 +12,8 @@ extern "C" {
 /// The left and right levels of decoded audio, kept by stream frame so the app can show
 /// the levels of what is being heard, not of what the decoder is reading ahead.
 ///
-/// The decoder thread measures each block of `block_frames` frames (the peak of each
-/// channel) as it decodes, and stores it in a table of recent blocks. Any other thread
+/// The decoder thread measures each block of `block_frames` frames (the RMS level of
+/// each channel) as it decodes, and stores it in a table of recent blocks. Any other thread
 /// reads the block of a given frame. Each block is one 64-bit atomic (its number and
 /// both levels), so a reader never sees half of a write and nobody waits. The render
 /// callback is not involved.
@@ -45,7 +45,7 @@ void bp_level_meter_destroy(bp_level_meter *meter);
 /// Frames must arrive in order; after a jump (a seek) the partial block is dropped.
 void bp_level_meter_measure(bp_level_meter *meter, const void *samples, size_t frames, int64_t start_frame);
 
-/// Any thread: the peak levels (0...1) of the block holding stream frame `frame`.
+/// Any thread: the RMS levels (0...1) of the block holding stream frame `frame`.
 /// Returns false when that block was not measured or was already replaced.
 bool bp_level_meter_read(bp_level_meter *meter, int64_t frame, float *left, float *right);
 

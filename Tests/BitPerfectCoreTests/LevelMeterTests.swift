@@ -124,8 +124,8 @@ final class LevelMeterTests: XCTestCase {
 
             let levels = meter.levels(at: 0, window: window)
             if enabled {
-                // The fixture's first frame is full scale on the left
-                XCTAssertEqual(try XCTUnwrap(levels).left, 1, accuracy: 0.001)
+                // The fixture is noise across the whole range: its RMS is about 0.58
+                XCTAssertEqual(try XCTUnwrap(levels).left, 0.58, accuracy: 0.1)
             } else {
                 XCTAssertNil(levels, "off, nothing is measured")
             }
