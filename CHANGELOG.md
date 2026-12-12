@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Channel levels (December 2026)
+
+#### Added
+- `BitPerfectEngine.isChannelMeteringEnabled` (off by default) and `channelLevels()`: the left and right peaks (0...1) of what is playing now, for a level display. The decoder thread measures each ~20 ms block as it decodes and stores it by stream frame in a lock-free table (`bp_levels.h`); `channelLevels()` looks up the frame the output is playing, so the levels match what is heard although the decoder reads 2 s ahead. The render callback does nothing more. Off, nothing is measured. Formats it cannot read give no levels and play as before
+
 ### Stabilization (December 2026)
 
 An audit found that several earlier claims did not hold: the first gapless engine stopped the device between tracks, the render callback read and decoded the file and took a lock, 24-bit FLAC and ALAC files could be read as 16-bit, the engine could resample silently, and every playback was logged as bit-perfect. These changes fix that.
