@@ -114,6 +114,7 @@ final class PlaybackLifecycleTests: XCTestCase {
         XCTAssertNotNil(engine.playbackStatus)
         XCTAssertEqual(engine.outputDeviceName, defaultOutput.name)
         engine.stop()
+        waitForTheDefaultOutputToReturn()
     }
 
     func testChoosingTheOutputInUseKeepsPlaying() throws {
@@ -128,6 +129,7 @@ final class PlaybackLifecycleTests: XCTestCase {
         XCTAssertNotNil(engine.playbackStatus, "the output is kept")
         XCTAssertGreaterThanOrEqual(engine.currentTime, before)
         engine.stop()
+        waitForTheDefaultOutputToReturn()
     }
 
     // MARK: - Helpers
@@ -163,6 +165,15 @@ final class PlaybackLifecycleTests: XCTestCase {
             }
             .store(in: &cancellables)
         return finished
+    }
+
+    /// Holding the output in exclusive mode moves the macOS default output away, and it
+    /// comes back a moment after the output is released. The next test needs it.
+    private func waitForTheDefaultOutputToReturn() {
+        let deadline = Date().addingTimeInterval(2)
+        while (try? AudioDeviceManager().defaultOutputDevice()) == nil, Date() < deadline {
+            spin(0.05)
+        }
     }
 
     /// Runs the main run loop, where the engine's timers and notifications arrive.
