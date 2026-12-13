@@ -60,6 +60,9 @@ public final class BitPerfectEngine {
     /// play out what it already took before it is stopped.
     private var endOfTrackSeen = false
     
+    private let outputNameLock = NSLock()
+    private var outputNameValue: String?
+    
     private let stateSubject = CurrentValueSubject<PlaybackState, Never>(.stopped)
     private let statusSubject = CurrentValueSubject<PlaybackStatus?, Never>(nil)
     private let errorSubject = PassthroughSubject<BitPerfectError, Never>()
@@ -94,6 +97,15 @@ public final class BitPerfectEngine {
     /// Set the track after it with `setNextTrack(url:)` when this arrives.
     public var trackChangePublisher: AnyPublisher<TrackChange, Never> {
         trackChangeSubject.eraseToAnyPublisher()
+    }
+    
+    /// The name of the output the engine uses or is setting up, nil before the first
+    /// track. Unlike the rest of the engine it can be read from any thread, so an app can
+    /// name the output while the engine's queue is still waiting on it.
+    public var outputDeviceName: String? {
+        outputNameLock.lock()
+        defer { outputNameLock.unlock() }
+        return outputNameValue
     }
     
     /// The track playing now, paused, or waiting to resume. Nil when stopped.
@@ -353,6 +365,9 @@ public final class BitPerfectEngine {
         self.useExclusiveModeValue = useExclusiveMode
         
         let device = try outputDevice()
+        outputNameLock.lock()
+        outputNameValue = device.name
+        outputNameLock.unlock()
         
         // Log device info (detailed logging happens in AudioUnitRenderer.initialize)
         Log.engine.info("Preparing playback (the status is reported once the device is configured)")
