@@ -21,6 +21,9 @@ public final class BitPerfectEngine {
     private var audioUnitRenderer: AudioUnitRenderer?
     /// The device set with `configure(device:)`. When nil, the engine chooses one.
     private var configuredDevice: AudioDevice?
+    /// The UID of the output chosen with `setPreferredOutput(uid:)`, kept while that
+    /// output is gone so the engine can move back to it.
+    private var preferredOutputUID: String?
     /// The device of the current, or last, track.
     private var device: AudioDevice?
     /// Whether the next track should go to the current default output instead of the
@@ -174,6 +177,9 @@ public final class BitPerfectEngine {
         systemListeners.add(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice) { [weak self] in
             self?.defaultOutputChanged()
         }
+        systemListeners.add(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDevices) { [weak self] in
+            self?.deviceListChanged()
+        }
     }
     
     deinit {
@@ -185,6 +191,28 @@ public final class BitPerfectEngine {
     public func configure(device: AudioDevice, useExclusiveMode: Bool = true) throws {
         self.configuredDevice = device
         self.device = device
+    }
+    
+    /// Chooses the output tracks play on, by its UID; nil plays on the default output.
+    ///
+    /// While the chosen output is gone (a DAC switched off), tracks play on the default
+    /// output instead. When it comes back, the engine moves to it as soon as it is not
+    /// playing: a paused track lets go of the output it holds, and Play continues on
+    /// the chosen one from the same position. A track that is playing is never
+    /// interrupted for it.
+    ///
+    /// Choosing an output while a track plays moves it there at once, from the same
+    /// position, after a short silence. If the chosen output cannot play it, the engine
+    /// pauses, keeps the position and reports the error. Choosing the default output
+    /// takes effect with the next track.
+    public func setPreferredOutput(uid: String?) {
+        preferredOutputUID = uid
+        configuredDevice = nil
+        guard uid != nil else {
+            followDefaultOutput = true
+            return
+        }
+        moveToTheChosenOutput(whilePlaying: true)
     }
     
     /// Plays an audio file with TRUE bit-perfect playback. The completion is called
@@ -482,7 +510,8 @@ public final class BitPerfectEngine {
         try renderer.start()
     }
     
-    /// The device for the next track: the configured one; otherwise the last track's
+    /// The device for the next track: the configured one; otherwise the chosen output
+    /// while it is there; otherwise the last track's
     /// device while it is still there (unless the default output changed since);
     /// otherwise the current default output.
     private func outputDevice() throws -> AudioDevice {
@@ -490,6 +519,12 @@ public final class BitPerfectEngine {
             return configured
         }
         let manager = AudioDeviceManager()
+        if let uid = preferredOutputUID,
+           let preferred = try? manager.device(withUID: uid),
+           preferred.isOutput,
+           DeviceMonitor.isAlive(preferred.id) {
+            return preferred
+        }
         let previous = device.flatMap { previous -> AudioDevice? in
             guard DeviceMonitor.isAlive(previous.id) else { return nil }
             return try? manager.device(withID: previous.id)
@@ -677,6 +712,44 @@ public final class BitPerfectEngine {
         stateSubject.send(.paused)
         statusSubject.send(nil)
         errorSubject.send(.deviceDisconnected(name: name))
+    }
+    
+    /// A device came or went. When the chosen output is back, move to it unless a track
+    /// is playing.
+    private func deviceListChanged() {
+        guard preferredOutputUID != nil else { return }
+        moveToTheChosenOutput(whilePlaying: false)
+    }
+    
+    /// Lets go of the output in use when the chosen one should play instead. A paused
+    /// track continues on the chosen output when resumed; a playing one (only when
+    /// `whilePlaying`) is started there again at once from the same position.
+    private func moveToTheChosenOutput(whilePlaying: Bool) {
+        guard let renderer = audioUnitRenderer,
+              let current = device,
+              let url = currentFileURL,
+              whilePlaying || !isPlaying,
+              let target = try? outputDevice(),
+              target.uid != current.uid else {
+            return
+        }
+        let wasPlaying = isPlaying
+        let position = renderer.currentPosition
+        Log.engine.info("Moving from \(current.name) to the chosen output \(target.name)")
+        
+        tearDownRenderer()
+        isPlaying = false
+        suspendedPosition = position
+        statusSubject.send(nil)
+        guard wasPlaying else { return }
+        
+        do {
+            try startTrack(url: url, useExclusiveMode: useExclusiveModeValue, at: position)
+        } catch {
+            Log.engine.error("Could not play on \(target.name): \(error.localizedDescription)")
+            stateSubject.send(.paused)
+            errorSubject.send(error as? BitPerfectError ?? .operationFailed(error.localizedDescription))
+        }
     }
     
     private func defaultOutputChanged() {
