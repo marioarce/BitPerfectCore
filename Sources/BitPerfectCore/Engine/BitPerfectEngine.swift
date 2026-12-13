@@ -357,6 +357,40 @@ public final class BitPerfectEngine {
         // Log device info (detailed logging happens in AudioUnitRenderer.initialize)
         Log.engine.info("Preparing playback (the status is reported once the device is configured)")
         
+        let renderer = AudioUnitRenderer()
+        do {
+            try configureAndStart(renderer, device: device, url: url, useExclusiveMode: useExclusiveMode, at: position)
+        } catch {
+            if case BitPerfectError.deviceNotResponding = error {
+                renderer.audioServiceStoppedAnswering()
+            }
+            renderer.close()
+            throw error
+        }
+        
+        audioUnitRenderer = renderer
+        self.device = device
+        followDefaultOutput = false
+        suspendedPosition = nil
+        durationValue = renderer.duration
+        isPlaying = true
+        stateSubject.send(.playing)
+        publishStatus()
+        startEndOfTrackTimer()
+        startMonitoring(device)
+        // Resuming after the output was released: the next track is queued again
+        queueNextTrack()
+    }
+    
+    /// Takes the device, sets its rate and format for the file, and starts the output
+    /// at `position`. The caller closes the renderer when this throws.
+    private func configureAndStart(_ renderer: AudioUnitRenderer, device: AudioDevice, url: URL, useExclusiveMode: Bool, at position: TimeInterval) throws {
+        // Exclusive mode before any rate or format change, so no other app's audio runs
+        // on the device while it changes
+        if useExclusiveMode {
+            try renderer.takeExclusiveMode(of: device)
+        }
+        
         // The file's sample rate, from the metadata just read rather than opening the
         // file once more
         let sampleRateManager = SampleRateManager()
@@ -383,8 +417,6 @@ public final class BitPerfectEngine {
             try sampleRateManager.matchDeviceRate(device: device, to: fileSampleRate)
         }
         
-        // Create AudioUnitRenderer for TRUE bit-perfect playback
-        let renderer = AudioUnitRenderer()
         renderer.metering.value = isChannelMeteringEnabled ? 1 : 0
         renderer.onPlaybackFailure = { [weak self, weak renderer] reason, currentPosition in
             guard let self = self, let renderer = renderer else { return }
@@ -429,28 +461,10 @@ public final class BitPerfectEngine {
             Log.engine.info("Automatic fallback successful - playing at \(fallbackRate)Hz")
         }
         
-        do {
-            if position > 0 {
-                try renderer.seek(to: position)
-            }
-            try renderer.start()
-        } catch {
-            renderer.close()
-            throw error
+        if position > 0 {
+            try renderer.seek(to: position)
         }
-        
-        audioUnitRenderer = renderer
-        self.device = device
-        followDefaultOutput = false
-        suspendedPosition = nil
-        durationValue = renderer.duration
-        isPlaying = true
-        stateSubject.send(.playing)
-        publishStatus()
-        startEndOfTrackTimer()
-        startMonitoring(device)
-        // Resuming after the output was released: the next track is queued again
-        queueNextTrack()
+        try renderer.start()
     }
     
     /// The device for the next track: the configured one; otherwise the last track's

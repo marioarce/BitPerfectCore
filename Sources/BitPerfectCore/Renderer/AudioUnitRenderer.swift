@@ -170,8 +170,10 @@ public final class AudioUnitRenderer {
     ///
     /// Calling it again (for example to retry at another rate) first releases everything
     /// the previous call set up, and a failed call releases what it had set up.
+    ///
+    /// Exclusive mode taken with `takeExclusiveMode(of:)` on the same device is kept.
     public func initialize(device: AudioDevice, fileURL: URL, metadata: AudioMetadata? = nil, useExclusiveMode: Bool = true, targetSampleRate: Double? = nil) throws {
-        cleanup()
+        cleanup(keepingExclusiveMode: exclusiveMode && self.device?.id == device.id)
         do {
             try configure(
                 device: device,
@@ -194,6 +196,14 @@ public final class AudioUnitRenderer {
         self.metadata = metadata
         self.useExclusiveMode = useExclusiveMode
         self.status = nil
+        
+        // Exclusive mode first, so no other app's audio runs on the device while its
+        // rate and format change. On macOS 10.15 a USB DAC drops out briefly at each
+        // format change, and a request for exclusive mode arriving during that dropout
+        // could leave coreaudiod deadlocked.
+        if useExclusiveMode && !exclusiveMode {
+            try enableExclusiveMode()
+        }
         
         // Log device information
         Log.renderer.info("Audio device: \(device.name) (\(device.manufacturer))")
@@ -355,11 +365,6 @@ public final class AudioUnitRenderer {
 
         // The decoder thread and ring buffer the render callback reads from
         try preparePipeline(file: file.ref, format: clientFormat)
-        
-        // Enable exclusive mode for bit-perfect playback
-        if useExclusiveMode {
-            try enableExclusiveMode()
-        }
         
         // Setup AudioUnit with native format
         try setupAudioUnit()
@@ -896,8 +901,31 @@ public final class AudioUnitRenderer {
         }
     }
     
-    /// Releases everything `initialize` set up. Safe to call more than once.
-    private func cleanup() {
+    /// Takes the device in exclusive mode now, before anything changes its rate or
+    /// format, so no other app's audio runs on it while it changes. `initialize` on the
+    /// same device keeps it, and `close()` releases it.
+    ///
+    /// - Throws: `BitPerfectError.deviceNotResponding` when the audio service does not
+    ///   answer. When the device refuses, playback goes on in shared mode and the status
+    ///   says so.
+    public func takeExclusiveMode(of device: AudioDevice) throws {
+        if exclusiveMode, self.device?.id == device.id {
+            return
+        }
+        disableExclusiveMode()
+        self.device = device
+        try enableExclusiveMode()
+    }
+    
+    /// The audio service stopped answering a call made outside the renderer: releasing
+    /// the output must not call it again.
+    func audioServiceStoppedAnswering() {
+        serviceUnresponsive = true
+    }
+    
+    /// Releases everything `initialize` set up, and exclusive mode unless asked to keep
+    /// it. Safe to call more than once.
+    private func cleanup(keepingExclusiveMode: Bool = false) {
         if serviceUnresponsive {
             abandonOutput()
         }
@@ -919,7 +947,9 @@ public final class AudioUnitRenderer {
         }
         ring = nil
         
-        disableExclusiveMode()
+        if !keepingExclusiveMode {
+            disableExclusiveMode()
+        }
         
         // Closed last: the decoder that read them is gone
         next = nil
