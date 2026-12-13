@@ -6,6 +6,10 @@ public enum BitPerfectError: Error {
     case deviceNotAvailable
     /// The output a track was playing on was unplugged, switched off or removed.
     case deviceDisconnected(name: String)
+    /// The audio service (coreaudiod) did not answer while the output was being set up
+    /// or used: it may be stuck, and only restarting it (or the Mac) brings it back.
+    /// `step` says what was being done, for the log.
+    case deviceNotResponding(name: String, step: String)
     case deviceNotConfigurable
     case unsupportedFormat
     case unsupportedSampleRate(requested: Double, supported: [Double])
@@ -28,6 +32,8 @@ extension BitPerfectError: LocalizedError {
             return "Audio device is not available"
         case .deviceDisconnected(let name):
             return "Output disconnected: \(name)"
+        case .deviceNotResponding(let name, _):
+            return "Output not responding: \(name)"
         case .deviceNotConfigurable:
             return "Audio device cannot be configured"
         case .unsupportedFormat:
