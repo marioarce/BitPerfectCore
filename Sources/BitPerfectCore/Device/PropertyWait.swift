@@ -48,6 +48,45 @@ enum PropertyWait {
         return true
     }
 
+    /// Blocks until the object has reported no change of any property for `quietPeriod`,
+    /// or until `timeout`. Returns whether it went quiet.
+    ///
+    /// After its rate or format changes, a USB DAC restarts its stream and reports a
+    /// burst of changes. The next call is made once that burst is over, rather than in
+    /// the middle of it: on macOS 10.15 a call arriving while the device was dropping
+    /// out could leave coreaudiod deadlocked.
+    @discardableResult
+    static func untilQuiet(
+        _ objectID: AudioObjectID,
+        quietPeriod: TimeInterval = AudioConstants.deviceQuietPeriod,
+        timeout: TimeInterval = AudioConstants.deviceSettleTimeout
+    ) -> Bool {
+        let changed = DispatchSemaphore(value: 0)
+        let queue = DispatchQueue(label: "BitPerfectCore.PropertyWait.quiet", qos: callerQoS())
+        let listener: AudioObjectPropertyListenerBlock = { _, _ in
+            changed.signal()
+        }
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioObjectPropertySelectorWildcard,
+            mScope: kAudioObjectPropertyScopeWildcard,
+            mElement: kAudioObjectPropertyElementWildcard
+        )
+        guard AudioObjectAddPropertyListenerBlock(objectID, &address, queue, listener) == noErr else {
+            return false
+        }
+        defer {
+            AudioObjectRemovePropertyListenerBlock(objectID, &address, queue, listener)
+        }
+
+        let deadline = DispatchTime.now() + timeout
+        while DispatchTime.now() < deadline {
+            if changed.wait(timeout: min(deadline, .now() + quietPeriod)) == .timedOut {
+                return true
+            }
+        }
+        return false
+    }
+
     /// The quality of service of the calling thread, `.default` when it has none.
     private static func callerQoS() -> DispatchQoS {
         let qosClass = DispatchQoS.QoSClass(rawValue: qos_class_self()) ?? .default

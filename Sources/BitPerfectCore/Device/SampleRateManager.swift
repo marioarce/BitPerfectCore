@@ -194,6 +194,7 @@ public final class SampleRateManager {
         if !reported {
             Log.sampleRate.warning("The device did not report \(sampleRate)Hz within \(AudioConstants.deviceConfigTimeout)s")
         }
+        settle(deviceID)
     }
     
     /// The device's nominal sample rate, if it can be read.
@@ -286,6 +287,7 @@ public final class SampleRateManager {
             guard let current = self.getDevicePhysicalFormat(deviceID) else { return false }
             return RatePolicy.ratesMatch(current.mSampleRate, format.mSampleRate)
         }
+        settle(deviceID)
         
         // CRITICAL: Read back the actual format to verify device accepted it
         if let actualFormat = getDevicePhysicalFormat(deviceID) {
@@ -310,6 +312,18 @@ public final class SampleRateManager {
         }
     }
 
+    /// Waits for the device to stop reporting changes after one was made.
+    private func settle(_ deviceID: AudioDeviceID) {
+        let started = DispatchTime.now()
+        let quiet = PropertyWait.untilQuiet(deviceID)
+        let waited = Double(DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds) / 1e9
+        if quiet {
+            Log.sampleRate.debug("Device settled after \(String(format: "%.2f", waited))s")
+        } else {
+            Log.sampleRate.warning("Device still reporting changes after \(String(format: "%.2f", waited))s, going on")
+        }
+    }
+    
     // MARK: - Formats the devices gave
 
     private static let answersLock = NSLock()
@@ -388,6 +402,7 @@ public final class SampleRateManager {
                     return RatePolicy.ratesMatch(current.mSampleRate, requested.mSampleRate)
                         && current.mBitsPerChannel == requested.mBitsPerChannel
                 }
+                settle(deviceID)
                 Log.sampleRate.info("Requested physical format: \(format.mSampleRate)Hz, \(format.mBitsPerChannel)-bit")
             } else {
                 Log.sampleRate.warning("Could not set the physical format: \(status)")
