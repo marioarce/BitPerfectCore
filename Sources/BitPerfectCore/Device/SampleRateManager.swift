@@ -32,7 +32,7 @@ public final class SampleRateManager {
         
         // Note: This only sets sample rate, not complete format
         // For bit-perfect playback, use setDevicePhysicalFormat instead
-        try setDeviceSampleRate(device.id, sampleRate: sampleRate)
+        try setDeviceSampleRate(device.id, sampleRate: sampleRate, deviceName: device.name)
         Log.sampleRate.info("Device sample rate set to \(sampleRate)Hz")
     }
     
@@ -53,7 +53,7 @@ public final class SampleRateManager {
     public func matchDeviceRateWithDownsampling(device: AudioDevice, requestedRate: Double) throws -> Double {
         // Check if the requested rate is supported
         if device.supports(sampleRate: requestedRate) {
-            try setDeviceSampleRate(device.id, sampleRate: requestedRate)
+            try setDeviceSampleRate(device.id, sampleRate: requestedRate, deviceName: device.name)
             return requestedRate
         }
         
@@ -66,7 +66,7 @@ public final class SampleRateManager {
         }
         
         Log.sampleRate.info("Sample rate \(requestedRate)Hz not supported, downsampling to \(targetRate)Hz")
-        try setDeviceSampleRate(device.id, sampleRate: targetRate)
+        try setDeviceSampleRate(device.id, sampleRate: targetRate, deviceName: device.name)
         return targetRate
     }
     
@@ -153,7 +153,9 @@ public final class SampleRateManager {
     
     // MARK: - Private Methods
     
-    public func setDeviceSampleRate(_ deviceID: AudioDeviceID, sampleRate: Double) throws {
+    /// - Throws: `BitPerfectError.deviceNotResponding` when the audio service does not
+    ///   answer; `deviceName` names the device in it.
+    public func setDeviceSampleRate(_ deviceID: AudioDeviceID, sampleRate: Double, deviceName: String? = nil) throws {
         var propertyAddress = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyNominalSampleRate,
             mScope: kAudioObjectPropertyScopeGlobal,
@@ -170,6 +172,9 @@ public final class SampleRateManager {
             &rate
         )
         
+        if let error = HALStatus.noAnswerError(status, device: deviceName ?? "Output \(deviceID)", step: "setting the sample rate") {
+            throw error
+        }
         guard status == noErr else {
             Log.sampleRate.error("Failed to set device sample rate to \(sampleRate)Hz: OSStatus \(status)")
             throw BitPerfectError.operationFailed("Failed to set device sample rate: \(status)")
@@ -232,7 +237,10 @@ public final class SampleRateManager {
     /// Sets the complete physical format of the device (sample rate + bit depth + channels)
     /// This is the proper way to configure a device for bit-perfect playback
     /// Returns the actual format the device accepted (may differ from requested)
-    public func setDevicePhysicalFormat(_ deviceID: AudioDeviceID, format: AudioStreamBasicDescription) throws -> AudioStreamBasicDescription {
+    ///
+    /// - Throws: `BitPerfectError.deviceNotResponding` when the audio service does not
+    ///   answer; `deviceName` names the device in it.
+    public func setDevicePhysicalFormat(_ deviceID: AudioDeviceID, format: AudioStreamBasicDescription, deviceName: String? = nil) throws -> AudioStreamBasicDescription {
         var propertyAddress = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyStreamFormat,
             mScope: kAudioDevicePropertyScopeOutput,
@@ -249,6 +257,9 @@ public final class SampleRateManager {
             &deviceFormat
         )
         
+        if let error = HALStatus.noAnswerError(status, device: deviceName ?? "Output \(deviceID)", step: "setting the stream format") {
+            throw error
+        }
         guard status == noErr else {
             Log.sampleRate.error("Failed to set device physical format: \(status)")
             Log.sampleRate.error("Requested: \(format.mSampleRate)Hz, \(format.mBitsPerChannel)-bit, \(format.mChannelsPerFrame)ch")
