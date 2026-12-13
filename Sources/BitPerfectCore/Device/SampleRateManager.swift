@@ -32,7 +32,7 @@ public final class SampleRateManager {
         
         // Note: This only sets sample rate, not complete format
         // For bit-perfect playback, use setDevicePhysicalFormat instead
-        try setDeviceSampleRate(device.id, sampleRate: sampleRate)
+        try setDeviceSampleRate(device.id, sampleRate: sampleRate, deviceName: device.name)
         Log.sampleRate.info("Device sample rate set to \(sampleRate)Hz")
     }
     
@@ -53,7 +53,7 @@ public final class SampleRateManager {
     public func matchDeviceRateWithDownsampling(device: AudioDevice, requestedRate: Double) throws -> Double {
         // Check if the requested rate is supported
         if device.supports(sampleRate: requestedRate) {
-            try setDeviceSampleRate(device.id, sampleRate: requestedRate)
+            try setDeviceSampleRate(device.id, sampleRate: requestedRate, deviceName: device.name)
             return requestedRate
         }
         
@@ -66,7 +66,7 @@ public final class SampleRateManager {
         }
         
         Log.sampleRate.info("Sample rate \(requestedRate)Hz not supported, downsampling to \(targetRate)Hz")
-        try setDeviceSampleRate(device.id, sampleRate: targetRate)
+        try setDeviceSampleRate(device.id, sampleRate: targetRate, deviceName: device.name)
         return targetRate
     }
     
@@ -153,7 +153,15 @@ public final class SampleRateManager {
     
     // MARK: - Private Methods
     
-    public func setDeviceSampleRate(_ deviceID: AudioDeviceID, sampleRate: Double) throws {
+    /// - Throws: `BitPerfectError.deviceNotResponding` when the audio service does not
+    ///   answer; `deviceName` names the device in it.
+    public func setDeviceSampleRate(_ deviceID: AudioDeviceID, sampleRate: Double, deviceName: String? = nil) throws {
+        // Every change makes a USB DAC drop out for a moment: none when nothing changes
+        if let current = nominalSampleRate(of: deviceID), RatePolicy.ratesMatch(current, sampleRate) {
+            Log.sampleRate.debug("Device already at \(sampleRate)Hz, left unchanged")
+            return
+        }
+        
         var propertyAddress = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyNominalSampleRate,
             mScope: kAudioObjectPropertyScopeGlobal,
@@ -170,6 +178,9 @@ public final class SampleRateManager {
             &rate
         )
         
+        if let error = HALStatus.noAnswerError(status, device: deviceName ?? "Output \(deviceID)", step: "setting the sample rate") {
+            throw error
+        }
         guard status == noErr else {
             Log.sampleRate.error("Failed to set device sample rate to \(sampleRate)Hz: OSStatus \(status)")
             throw BitPerfectError.operationFailed("Failed to set device sample rate: \(status)")
@@ -183,6 +194,7 @@ public final class SampleRateManager {
         if !reported {
             Log.sampleRate.warning("The device did not report \(sampleRate)Hz within \(AudioConstants.deviceConfigTimeout)s")
         }
+        settle(deviceID)
     }
     
     /// The device's nominal sample rate, if it can be read.
@@ -232,7 +244,19 @@ public final class SampleRateManager {
     /// Sets the complete physical format of the device (sample rate + bit depth + channels)
     /// This is the proper way to configure a device for bit-perfect playback
     /// Returns the actual format the device accepted (may differ from requested)
-    public func setDevicePhysicalFormat(_ deviceID: AudioDeviceID, format: AudioStreamBasicDescription) throws -> AudioStreamBasicDescription {
+    ///
+    /// - Throws: `BitPerfectError.deviceNotResponding` when the audio service does not
+    ///   answer; `deviceName` names the device in it.
+    public func setDevicePhysicalFormat(_ deviceID: AudioDeviceID, format: AudioStreamBasicDescription, deviceName: String? = nil) throws -> AudioStreamBasicDescription {
+        // Every change makes a USB DAC drop out for a moment: none when the device is
+        // already in the format it gave for this request before (it may answer a
+        // 24-bit request with 32 bits, for example)
+        if let current = getDevicePhysicalFormat(deviceID),
+           Self.sameFormat(current, format) || Self.sameFormat(current, Self.answer(of: deviceID, to: format)) {
+            Log.sampleRate.info("Device format already \(current.mSampleRate)Hz, \(current.mBitsPerChannel)-bit, \(current.mChannelsPerFrame)ch, left unchanged")
+            return current
+        }
+        
         var propertyAddress = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyStreamFormat,
             mScope: kAudioDevicePropertyScopeOutput,
@@ -249,6 +273,9 @@ public final class SampleRateManager {
             &deviceFormat
         )
         
+        if let error = HALStatus.noAnswerError(status, device: deviceName ?? "Output \(deviceID)", step: "setting the stream format") {
+            throw error
+        }
         guard status == noErr else {
             Log.sampleRate.error("Failed to set device physical format: \(status)")
             Log.sampleRate.error("Requested: \(format.mSampleRate)Hz, \(format.mBitsPerChannel)-bit, \(format.mChannelsPerFrame)ch")
@@ -260,6 +287,7 @@ public final class SampleRateManager {
             guard let current = self.getDevicePhysicalFormat(deviceID) else { return false }
             return RatePolicy.ratesMatch(current.mSampleRate, format.mSampleRate)
         }
+        settle(deviceID)
         
         // CRITICAL: Read back the actual format to verify device accepted it
         if let actualFormat = getDevicePhysicalFormat(deviceID) {
@@ -276,11 +304,57 @@ public final class SampleRateManager {
                 Log.sampleRate.warning("Device changed bit depth from \(format.mBitsPerChannel)-bit to \(actualFormat.mBitsPerChannel)-bit")
             }
             
+            Self.remember(actualFormat, of: deviceID, answering: format)
             return actualFormat
         } else {
             Log.sampleRate.info("Device physical format set: \(format.mSampleRate)Hz, \(format.mBitsPerChannel)-bit, \(format.mChannelsPerFrame)ch")
             return format
         }
+    }
+
+    /// Waits for the device to stop reporting changes after one was made.
+    private func settle(_ deviceID: AudioDeviceID) {
+        let started = DispatchTime.now()
+        let quiet = PropertyWait.untilQuiet(deviceID)
+        let waited = Double(DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds) / 1e9
+        if quiet {
+            Log.sampleRate.debug("Device settled after \(String(format: "%.2f", waited))s")
+        } else {
+            Log.sampleRate.warning("Device still reporting changes after \(String(format: "%.2f", waited))s, going on")
+        }
+    }
+    
+    // MARK: - Formats the devices gave
+
+    private static let answersLock = NSLock()
+    /// The format each device took when asked for a format, by device and request.
+    private static var answers: [String: AudioStreamBasicDescription] = [:]
+    
+    private static func key(_ deviceID: AudioDeviceID, _ format: AudioStreamBasicDescription) -> String {
+        "\(deviceID) \(format.mSampleRate) \(format.mFormatID) \(format.mFormatFlags) \(format.mBitsPerChannel) \(format.mChannelsPerFrame)"
+    }
+    
+    private static func remember(_ answer: AudioStreamBasicDescription, of deviceID: AudioDeviceID, answering request: AudioStreamBasicDescription) {
+        answersLock.lock()
+        answers[key(deviceID, request)] = answer
+        answersLock.unlock()
+    }
+    
+    private static func answer(of deviceID: AudioDeviceID, to request: AudioStreamBasicDescription) -> AudioStreamBasicDescription? {
+        answersLock.lock()
+        defer { answersLock.unlock() }
+        return answers[key(deviceID, request)]
+    }
+    
+    /// Whether two formats describe the same samples: rate, encoding, depth, channels.
+    static func sameFormat(_ a: AudioStreamBasicDescription, _ b: AudioStreamBasicDescription?) -> Bool {
+        guard let b = b else { return false }
+        return RatePolicy.ratesMatch(a.mSampleRate, b.mSampleRate)
+            && a.mFormatID == b.mFormatID
+            && a.mFormatFlags == b.mFormatFlags
+            && a.mBitsPerChannel == b.mBitsPerChannel
+            && a.mChannelsPerFrame == b.mChannelsPerFrame
+            && a.mBytesPerFrame == b.mBytesPerFrame
     }
 
     // MARK: - Physical Stream Format
@@ -302,7 +376,12 @@ public final class SampleRateManager {
         }
 
         let available = availablePhysicalFormats(of: streamID)
-        if var format = PhysicalFormat.choose(from: available, sampleRate: sampleRate, bitDepth: bitDepth, channels: channels) {
+        let current = streamPhysicalFormat(streamID)
+        if let chosen = PhysicalFormat.choose(from: available, sampleRate: sampleRate, bitDepth: bitDepth, channels: channels),
+           let current = current, Self.sameFormat(current, chosen) {
+            // Every change makes a USB DAC drop out for a moment: none when nothing changes
+            Log.sampleRate.info("Physical format already \(current.mSampleRate)Hz, \(current.mBitsPerChannel)-bit, left unchanged")
+        } else if var format = PhysicalFormat.choose(from: available, sampleRate: sampleRate, bitDepth: bitDepth, channels: channels) {
             var address = AudioObjectPropertyAddress(
                 mSelector: kAudioStreamPropertyPhysicalFormat,
                 mScope: kAudioObjectPropertyScopeGlobal,
@@ -323,6 +402,7 @@ public final class SampleRateManager {
                     return RatePolicy.ratesMatch(current.mSampleRate, requested.mSampleRate)
                         && current.mBitsPerChannel == requested.mBitsPerChannel
                 }
+                settle(deviceID)
                 Log.sampleRate.info("Requested physical format: \(format.mSampleRate)Hz, \(format.mBitsPerChannel)-bit")
             } else {
                 Log.sampleRate.warning("Could not set the physical format: \(status)")

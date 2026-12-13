@@ -69,6 +69,13 @@ public enum AudioConstants {
     /// ends as soon as the device reports the change.
     public static let deviceConfigTimeout: TimeInterval = 0.5
 
+    /// How long a device must report no change after its rate or format changed before
+    /// the next call is made to it (seconds).
+    public static let deviceQuietPeriod: TimeInterval = 0.15
+
+    /// Longest wait for a device to go quiet after its rate or format changed (seconds).
+    public static let deviceSettleTimeout: TimeInterval = 1.5
+
     // MARK: - Playback Pipeline
 
     /// Audio decoded ahead of the output (seconds). Covers slow reads, such as files

@@ -60,6 +60,9 @@ public final class BitPerfectEngine {
     /// play out what it already took before it is stopped.
     private var endOfTrackSeen = false
     
+    private let outputNameLock = NSLock()
+    private var outputNameValue: String?
+    
     private let stateSubject = CurrentValueSubject<PlaybackState, Never>(.stopped)
     private let statusSubject = CurrentValueSubject<PlaybackStatus?, Never>(nil)
     private let errorSubject = PassthroughSubject<BitPerfectError, Never>()
@@ -94,6 +97,15 @@ public final class BitPerfectEngine {
     /// Set the track after it with `setNextTrack(url:)` when this arrives.
     public var trackChangePublisher: AnyPublisher<TrackChange, Never> {
         trackChangeSubject.eraseToAnyPublisher()
+    }
+    
+    /// The name of the output the engine uses or is setting up, nil before the first
+    /// track. Unlike the rest of the engine it can be read from any thread, so an app can
+    /// name the output while the engine's queue is still waiting on it.
+    public var outputDeviceName: String? {
+        outputNameLock.lock()
+        defer { outputNameLock.unlock() }
+        return outputNameValue
     }
     
     /// The track playing now, paused, or waiting to resume. Nil when stopped.
@@ -353,9 +365,46 @@ public final class BitPerfectEngine {
         self.useExclusiveModeValue = useExclusiveMode
         
         let device = try outputDevice()
+        outputNameLock.lock()
+        outputNameValue = device.name
+        outputNameLock.unlock()
         
         // Log device info (detailed logging happens in AudioUnitRenderer.initialize)
         Log.engine.info("Preparing playback (the status is reported once the device is configured)")
+        
+        let renderer = AudioUnitRenderer()
+        do {
+            try configureAndStart(renderer, device: device, url: url, useExclusiveMode: useExclusiveMode, at: position)
+        } catch {
+            if case BitPerfectError.deviceNotResponding = error {
+                renderer.audioServiceStoppedAnswering()
+            }
+            renderer.close()
+            throw error
+        }
+        
+        audioUnitRenderer = renderer
+        self.device = device
+        followDefaultOutput = false
+        suspendedPosition = nil
+        durationValue = renderer.duration
+        isPlaying = true
+        stateSubject.send(.playing)
+        publishStatus()
+        startEndOfTrackTimer()
+        startMonitoring(device)
+        // Resuming after the output was released: the next track is queued again
+        queueNextTrack()
+    }
+    
+    /// Takes the device, sets its rate and format for the file, and starts the output
+    /// at `position`. The caller closes the renderer when this throws.
+    private func configureAndStart(_ renderer: AudioUnitRenderer, device: AudioDevice, url: URL, useExclusiveMode: Bool, at position: TimeInterval) throws {
+        // Exclusive mode before any rate or format change, so no other app's audio runs
+        // on the device while it changes
+        if useExclusiveMode {
+            try renderer.takeExclusiveMode(of: device)
+        }
         
         // The file's sample rate, from the metadata just read rather than opening the
         // file once more
@@ -383,8 +432,6 @@ public final class BitPerfectEngine {
             try sampleRateManager.matchDeviceRate(device: device, to: fileSampleRate)
         }
         
-        // Create AudioUnitRenderer for TRUE bit-perfect playback
-        let renderer = AudioUnitRenderer()
         renderer.metering.value = isChannelMeteringEnabled ? 1 : 0
         renderer.onPlaybackFailure = { [weak self, weak renderer] reason, currentPosition in
             guard let self = self, let renderer = renderer else { return }
@@ -429,28 +476,10 @@ public final class BitPerfectEngine {
             Log.engine.info("Automatic fallback successful - playing at \(fallbackRate)Hz")
         }
         
-        do {
-            if position > 0 {
-                try renderer.seek(to: position)
-            }
-            try renderer.start()
-        } catch {
-            renderer.close()
-            throw error
+        if position > 0 {
+            try renderer.seek(to: position)
         }
-        
-        audioUnitRenderer = renderer
-        self.device = device
-        followDefaultOutput = false
-        suspendedPosition = nil
-        durationValue = renderer.duration
-        isPlaying = true
-        stateSubject.send(.playing)
-        publishStatus()
-        startEndOfTrackTimer()
-        startMonitoring(device)
-        // Resuming after the output was released: the next track is queued again
-        queueNextTrack()
+        try renderer.start()
     }
     
     /// The device for the next track: the configured one; otherwise the last track's

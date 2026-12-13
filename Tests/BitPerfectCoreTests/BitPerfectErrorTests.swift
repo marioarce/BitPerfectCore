@@ -8,6 +8,7 @@ final class BitPerfectErrorTests: XCTestCase {
             (.deviceNotFound, "Audio device not found"),
             (.deviceNotAvailable, "Audio device is not available"),
             (.deviceDisconnected(name: "CXA81"), "Output disconnected: CXA81"),
+            (.deviceNotResponding(name: "CXA81", step: "taking exclusive mode"), "Output not responding: CXA81"),
             (.deviceNotConfigurable, "Audio device cannot be configured"),
             (.unsupportedFormat, "Audio format is not supported"),
             (.exclusiveModeUnavailable, "Exclusive mode is not available for this device"),
