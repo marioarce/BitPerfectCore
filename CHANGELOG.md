@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### When the audio service stops answering (December 2026)
+
+On the 2012 Mac (macOS 10.15.8) with a Cambridge Audio CXA81 over USB, coreaudiod deadlocked: the DAC dropped out during a format change, and the request for exclusive mode that followed never got an answer. Every app that played sound then froze.
+
+#### Changed
+- Exclusive mode is taken before the device's rate or format changes (`AudioUnitRenderer.takeExclusiveMode(of:)`, called by the engine first), so no other app's audio runs on the device while it changes
+- The nominal rate, the stream format and the physical format are only set when they differ from what the device has; the format a device gave for a request (32 bits for a 24-bit request on the CXA81) counts as a match next time
+- After a change, the next call waits until the device has reported no change for 150 ms (at most 1.5 s), instead of arriving during the dropout
+
+#### Added
+- `BitPerfectError.deviceNotResponding(name:step:)` ("Output not responding: <device>"): taking exclusive mode, setting the rate or format, and preparing or starting the output throw it when coreaudiod did not answer (a Mach messaging error such as 0x10004003, or the service not running), instead of going on in shared mode and waiting again on every next call. The output is then let go without more Core Audio calls
+- `HALStatus.isNoAnswer(_:)` tells such a status from a refusal
+- `AudioSystemProbe.answers(within:)`: asks coreaudiod a question on a thread of its own and never blocks the caller longer than asked; while one question still waits, no other is asked
+- `BitPerfectEngine.outputDeviceName`, readable from any thread, so an app can name the output while the engine's queue still waits on it
+
 ### Channel levels (December 2026)
 
 #### Added
