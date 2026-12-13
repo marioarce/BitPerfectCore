@@ -104,6 +104,32 @@ final class PlaybackLifecycleTests: XCTestCase {
         engine.stop()
     }
 
+    func testAChosenOutputThatIsGonePlaysOnTheDefaultOne() throws {
+        let defaultOutput = try requireDefaultOutputDevice()
+        let (engine, url) = try makeEngineAndSilence(seconds: 1)
+        engine.setPreferredOutput(uid: "no-such-output-\(UUID().uuidString)")
+
+        XCTAssertNil(play(engine, url))
+
+        XCTAssertNotNil(engine.playbackStatus)
+        XCTAssertEqual(engine.outputDeviceName, defaultOutput.name)
+        engine.stop()
+    }
+
+    func testChoosingTheOutputInUseKeepsPlaying() throws {
+        let defaultOutput = try requireDefaultOutputDevice()
+        let (engine, url) = try makeEngineAndSilence(seconds: 2)
+        XCTAssertNil(play(engine, url))
+        spin(0.2)
+        let before = engine.currentTime
+
+        engine.setPreferredOutput(uid: defaultOutput.uid)
+
+        XCTAssertNotNil(engine.playbackStatus, "the output is kept")
+        XCTAssertGreaterThanOrEqual(engine.currentTime, before)
+        engine.stop()
+    }
+
     // MARK: - Helpers
 
     private func makeEngineAndSilence(seconds: Double) throws -> (BitPerfectEngine, URL) {
