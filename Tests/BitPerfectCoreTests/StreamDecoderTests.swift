@@ -82,6 +82,50 @@ final class StreamDecoderTests: XCTestCase {
         XCTAssertEqual(received, fixture.samples.prefix(received.count).map { $0 << shift })
     }
 
+    /// Once the buffer is full, the decoder waits until it has played down to half
+    /// before decoding again, then fills it up in one go: it must not wake for every
+    /// few milliseconds the output plays (that kept the 2012 Mac awake 100 times a
+    /// second), and the buffer must not run low either.
+    func testTheDecoderRefillsOnlyBelowHalfAndThenFillsUp() throws {
+        let sampleRate = 44_100
+        let fixture = try AudioFixtureFactory.make(.wav, sampleRate: Double(sampleRate), bitDepth: 16, frames: sampleRate * 3, in: directory)
+        let (file, client) = try open(fixture, clientBitDepth: 32)
+        defer { ExtAudioFileDispose(file) }
+
+        let bytesPerFrame = Int(client.mBytesPerFrame)
+        // One second of audio
+        let ring = try XCTUnwrap(RingBuffer(capacity: sampleRate * bytesPerFrame))
+        let endOfStream = AtomicInt64(0)
+        let decoder = StreamDecoder(file: file, format: client, ring: ring, endOfStream: endOfStream)
+        decoder.prefill()
+        XCTAssertEqual(ring.readable, ring.capacity, "the prefill fills the buffer")
+        decoder.start()
+        defer { decoder.stop() }
+
+        var scratch = [UInt8](repeating: 0, count: ring.capacity)
+        func play(_ frames: Int) {
+            let bytes = scratch.withUnsafeMutableBytes { raw in
+                ring.read(into: raw.baseAddress!, count: frames * bytesPerFrame)
+            }
+            XCTAssertEqual(bytes, frames * bytesPerFrame)
+        }
+
+        // A quarter of the buffer played: still above half, so nothing is decoded
+        play(sampleRate / 4)
+        let afterQuarter = ring.readable
+        usleep(150_000)
+        XCTAssertEqual(ring.readable, afterQuarter, "above half full, the decoder waits")
+
+        // Played down below half: the decoder fills it up again, within its longest sleep
+        play(sampleRate / 2)
+        XCTAssertLessThan(ring.readable, ring.capacity / 2)
+        let deadline = Date().addingTimeInterval(StreamDecoder.longestSleep + 1)
+        while ring.readable < ring.capacity && Date() < deadline {
+            usleep(10_000)
+        }
+        XCTAssertEqual(ring.readable, ring.capacity, "below half full, the decoder fills the buffer up")
+    }
+
     // MARK: - Gapless
 
     /// A queued file follows the current one in the same buffer: every sample of both, in
