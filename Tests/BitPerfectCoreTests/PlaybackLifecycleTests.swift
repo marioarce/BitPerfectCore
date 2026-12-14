@@ -104,6 +104,34 @@ final class PlaybackLifecycleTests: XCTestCase {
         engine.stop()
     }
 
+    func testAChosenOutputThatIsGonePlaysOnTheDefaultOne() throws {
+        let defaultOutput = try requireDefaultOutputDevice()
+        let (engine, url) = try makeEngineAndSilence(seconds: 1)
+        engine.setPreferredOutput(uid: "no-such-output-\(UUID().uuidString)")
+
+        XCTAssertNil(play(engine, url))
+
+        XCTAssertNotNil(engine.playbackStatus)
+        XCTAssertEqual(engine.outputDeviceName, defaultOutput.name)
+        engine.stop()
+        waitForTheDefaultOutputToReturn()
+    }
+
+    func testChoosingTheOutputInUseKeepsPlaying() throws {
+        let defaultOutput = try requireDefaultOutputDevice()
+        let (engine, url) = try makeEngineAndSilence(seconds: 2)
+        XCTAssertNil(play(engine, url))
+        spin(0.2)
+        let before = engine.currentTime
+
+        engine.setPreferredOutput(uid: defaultOutput.uid)
+
+        XCTAssertNotNil(engine.playbackStatus, "the output is kept")
+        XCTAssertGreaterThanOrEqual(engine.currentTime, before)
+        engine.stop()
+        waitForTheDefaultOutputToReturn()
+    }
+
     // MARK: - Helpers
 
     private func makeEngineAndSilence(seconds: Double) throws -> (BitPerfectEngine, URL) {
@@ -137,6 +165,15 @@ final class PlaybackLifecycleTests: XCTestCase {
             }
             .store(in: &cancellables)
         return finished
+    }
+
+    /// Holding the output in exclusive mode moves the macOS default output away, and it
+    /// comes back a moment after the output is released. The next test needs it.
+    private func waitForTheDefaultOutputToReturn() {
+        let deadline = Date().addingTimeInterval(2)
+        while (try? AudioDeviceManager().defaultOutputDevice()) == nil, Date() < deadline {
+            spin(0.05)
+        }
     }
 
     /// Runs the main run loop, where the engine's timers and notifications arrive.

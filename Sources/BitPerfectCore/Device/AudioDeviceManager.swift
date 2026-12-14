@@ -176,7 +176,8 @@ public final class AudioDeviceManager {
     }
     
     private func createAudioDevice(from deviceID: AudioDeviceID, isDefault: Bool) throws -> AudioDevice {
-        let name = try getDeviceName(deviceID)
+        // Some drivers end the name with a space ("CA CXA81 2.0 ")
+        let name = try getDeviceName(deviceID).trimmingCharacters(in: .whitespacesAndNewlines)
         let manufacturer = try getDeviceManufacturer(deviceID)
         let uid = try getDeviceUID(deviceID)
         let sampleRates = try getSupportedSampleRates(deviceID)
@@ -361,49 +362,39 @@ public final class AudioDeviceManager {
     }
     
     private func getDeviceChannels(_ deviceID: AudioDeviceID) throws -> Int {
+        let channels = streamChannels(deviceID, scope: kAudioDevicePropertyScopeOutput) ?? 0
+        return channels > 0 ? channels : 2
+    }
+    
+    /// The number of channels of the device's streams in `scope`, or nil when it cannot
+    /// be read. The stream configuration is an `AudioBufferList` with one buffer per
+    /// stream, so it is read into a block of the size the device reports.
+    private func streamChannels(_ deviceID: AudioDeviceID, scope: AudioObjectPropertyScope) -> Int? {
         var propertyAddress = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyStreamConfiguration,
-            mScope: kAudioDevicePropertyScopeOutput,
+            mScope: scope,
             mElement: AudioConstants.propertyElementMain
         )
         
         var dataSize: UInt32 = 0
-        var status = AudioObjectGetPropertyDataSize(
-            deviceID,
-            &propertyAddress,
-            0,
-            nil,
-            &dataSize
+        var status = AudioObjectGetPropertyDataSize(deviceID, &propertyAddress, 0, nil, &dataSize)
+        guard status == noErr, dataSize >= UInt32(MemoryLayout<AudioBufferList>.size) else {
+            return nil
+        }
+        
+        let raw = UnsafeMutableRawPointer.allocate(
+            byteCount: Int(dataSize),
+            alignment: MemoryLayout<AudioBufferList>.alignment
         )
+        defer { raw.deallocate() }
         
+        status = AudioObjectGetPropertyData(deviceID, &propertyAddress, 0, nil, &dataSize, raw)
         guard status == noErr else {
-            return 2
+            return nil
         }
         
-        let bufferListPointer = UnsafeMutablePointer<AudioBufferList>.allocate(capacity: 1)
-        defer { bufferListPointer.deallocate() }
-        
-        status = AudioObjectGetPropertyData(
-            deviceID,
-            &propertyAddress,
-            0,
-            nil,
-            &dataSize,
-            bufferListPointer
-        )
-        
-        guard status == noErr else {
-            return 2
-        }
-        
-        var totalChannels = 0
-        
-        let buffers = UnsafeMutableAudioBufferListPointer(bufferListPointer)
-        for buffer in buffers {
-            totalChannels += Int(buffer.mNumberChannels)
-        }
-        
-        return totalChannels > 0 ? totalChannels : 2
+        let buffers = UnsafeMutableAudioBufferListPointer(raw.assumingMemoryBound(to: AudioBufferList.self))
+        return buffers.reduce(0) { $0 + Int($1.mNumberChannels) }
     }
     
     private func hasInputStream(_ deviceID: AudioDeviceID) throws -> Bool {
@@ -414,23 +405,11 @@ public final class AudioDeviceManager {
         try hasStream(deviceID, scope: kAudioDevicePropertyScopeOutput)
     }
     
+    /// Whether the device has channels in `scope`. A device without streams there
+    /// still reports an empty configuration (a buffer list with no buffers), so the
+    /// channels are counted: the built-in microphone is not an output.
     private func hasStream(_ deviceID: AudioDeviceID, scope: AudioObjectPropertyScope) throws -> Bool {
-        var propertyAddress = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyStreamConfiguration,
-            mScope: scope,
-            mElement: AudioConstants.propertyElementMain
-        )
-        
-        var dataSize: UInt32 = 0
-        let status = AudioObjectGetPropertyDataSize(
-            deviceID,
-            &propertyAddress,
-            0,
-            nil,
-            &dataSize
-        )
-        
-        return status == noErr && dataSize > 0
+        (streamChannels(deviceID, scope: scope) ?? 0) > 0
     }
 }
 

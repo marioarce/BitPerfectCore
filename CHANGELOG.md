@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Choosing the output (December 2026)
+
+#### Added
+- `BitPerfectEngine.setPreferredOutput(uid:)`: tracks play on the chosen output while it is there and on the default output while it is gone (a DAC switched off). When it comes back, a paused track lets go of the output it holds so Play continues on the chosen one; a playing track is never interrupted for it. Choosing an output while a track plays moves it there from the same position
+- `OutputListMonitor`: calls back when outputs come and go or the default output changes
+
+#### Fixed
+- A device is listed as an output only when it has output channels (the built-in microphone was listed as one), and the stream configuration is read into a block of the size the device reports
+
 ### When the audio service stops answering (December 2026)
 
 On the 2012 Mac (macOS 10.15.8) with a Cambridge Audio CXA81 over USB, coreaudiod deadlocked: the DAC dropped out during a format change, and the request for exclusive mode that followed never got an answer. Every app that played sound then froze.
