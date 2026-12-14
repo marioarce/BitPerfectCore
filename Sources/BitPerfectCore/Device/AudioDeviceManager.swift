@@ -176,7 +176,8 @@ public final class AudioDeviceManager {
     }
     
     private func createAudioDevice(from deviceID: AudioDeviceID, isDefault: Bool) throws -> AudioDevice {
-        let name = try getDeviceName(deviceID)
+        // Some drivers end the name with a space ("CA CXA81 2.0 ")
+        let name = try getDeviceName(deviceID).trimmingCharacters(in: .whitespacesAndNewlines)
         let manufacturer = try getDeviceManufacturer(deviceID)
         let uid = try getDeviceUID(deviceID)
         let sampleRates = try getSupportedSampleRates(deviceID)
