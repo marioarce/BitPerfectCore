@@ -24,11 +24,25 @@ final class StreamDecoder: @unchecked Sendable {
     /// Frames decoded per `ExtAudioFileRead` call.
     static let chunkFrames = 4096
 
+    /// Once the buffer is full, the decoder waits until the output has played it down
+    /// to this share of its capacity, then fills it up again in one go. Waking for every
+    /// few milliseconds the output plays kept the 2012 Mac's processor awake about 100
+    /// times a second; this way the decoder wakes a few times a second, and the buffer
+    /// still holds at least half its length (one second) at all times.
+    static let refillBelow = 0.5
+    /// The longest the decoder sleeps in one go (seconds), so it notices a slow read,
+    /// a stop or the end of the stream in good time.
+    static let longestSleep = 0.5
+    /// The shortest sleep (seconds), so a buffer near the mark is not polled tightly.
+    static let shortestSleep = 0.02
+
     private var file: ExtAudioFileRef
     private var queued: ExtAudioFileRef?
     private let ring: RingBuffer
     private let bytesPerFrame: Int
     private let channels: UInt32
+    /// Bytes the output plays per second, to know how long the buffer lasts.
+    private let bytesPerSecond: Double
     /// Set to 1 once the file has no more frames (or a read failed) and nothing is
     /// queued after it.
     let endOfStream: AtomicInt64
@@ -69,6 +83,7 @@ final class StreamDecoder: @unchecked Sendable {
         self.ring = ring
         self.bytesPerFrame = Int(format.mBytesPerFrame)
         self.channels = format.mChannelsPerFrame
+        self.bytesPerSecond = format.mSampleRate * Double(format.mBytesPerFrame)
         self.endOfStream = endOfStream
         self.framesWritten = startFrame
         self.scratch = UnsafeMutableRawPointer.allocate(
@@ -154,15 +169,33 @@ final class StreamDecoder: @unchecked Sendable {
 
     private func run() {
         while stopRequested.value == 0 {
-            let decoded = decodeWhileThereIsRoom()
-            if decoded == 0 {
-                // The buffer is full or the stream is done: check again shortly. The
-                // render thread never signals (that would not be real-time safe), so
-                // this polls.
-                _ = wake.wait(timeout: .now() + .milliseconds(10))
+            if ring.readable <= refillMark {
+                decodeWhileThereIsRoom()
             }
+            // The render thread never signals (that would not be real-time safe), so
+            // the decoder sleeps until the buffer has played down to the mark; `stop`
+            // wakes it at once
+            _ = wake.wait(timeout: .now() + sleepUntilRefill())
         }
         exited.signal()
+    }
+
+    /// Bytes in the buffer at or below which the decoder fills it up again.
+    private var refillMark: Int {
+        Int(Double(ring.capacity) * Self.refillBelow)
+    }
+
+    /// How long until the buffer has played down to the refill mark, within
+    /// `shortestSleep...longestSleep`; the longest once the stream is done.
+    private func sleepUntilRefill() -> DispatchTimeInterval {
+        var seconds = Self.longestSleep
+        // Once the stream is done there is nothing to decode until the decoder is
+        // stopped and given more, which wakes it
+        if endOfStream.value == 0 && bytesPerSecond > 0 {
+            let above = Double(ring.readable - refillMark)
+            seconds = min(max(above / bytesPerSecond, Self.shortestSleep), Self.longestSleep)
+        }
+        return .milliseconds(Int(seconds * 1000))
     }
 
     /// Decodes until the buffer is full, the stream ends or `limit` frames are decoded.

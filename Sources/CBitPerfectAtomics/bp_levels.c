@@ -5,7 +5,18 @@
 #include <stdlib.h>
 #include <string.h>
 
+/// Sample layouts read by a tight loop instead of one sample at a time.
+typedef enum {
+    FAST_NONE = 0,
+    FAST_S16,
+    FAST_S32,
+    FAST_F32
+} fast_layout;
+
 struct bp_level_meter {
+    fast_layout fast;
+    /// For the fast integer layouts: 1 / full scale.
+    double scale;
     uint32_t channels;
     uint32_t bytes_per_sample;
     uint32_t valid_bits;
@@ -75,6 +86,25 @@ bp_level_meter *bp_level_meter_create(uint32_t channels,
     meter->block_frames = block_frames;
     meter->slots = slots;
     meter->next_frame = -1;
+
+    // Most decoded audio is little-endian 16 or 32-bit integers or 32-bit floats
+    meter->fast = FAST_NONE;
+#if defined(__LITTLE_ENDIAN__) || (defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+    if (!big_endian) {
+        uint32_t container_bits = bytes_per_sample * 8;
+        uint32_t scale_bits = (!aligned_high && valid_bits < container_bits) ? valid_bits : container_bits;
+        if (kind == BP_SAMPLES_SIGNED_INT && bytes_per_sample == 2) {
+            meter->fast = FAST_S16;
+            meter->scale = 1.0 / (double)((int64_t)1 << (scale_bits - 1));
+        } else if (kind == BP_SAMPLES_SIGNED_INT && bytes_per_sample == 4) {
+            meter->fast = FAST_S32;
+            meter->scale = 1.0 / (double)((int64_t)1 << (scale_bits - 1));
+        } else if (kind == BP_SAMPLES_FLOAT && bytes_per_sample == 4) {
+            meter->fast = FAST_F32;
+            meter->scale = 1.0;
+        }
+    }
+#endif
     return meter;
 }
 
@@ -145,6 +175,64 @@ static void store_block(bp_level_meter *meter) {
     atomic_store_explicit(&meter->table[meter->block % meter->slots], packed, memory_order_release);
 }
 
+/// Adds the squares of `frames` frames of the left and right channels to the sums.
+/// Mono counts as both.
+static void accumulate(const bp_level_meter *meter, const uint8_t *p, size_t frames,
+                       double *sum_left, double *sum_right) {
+    uint32_t channels = meter->channels;
+    size_t right_offset = channels >= 2 ? 1 : 0;
+    double left = 0, right = 0;
+    switch (meter->fast) {
+    case FAST_S16: {
+        const int16_t *s = (const int16_t *)(const void *)p;
+        for (size_t i = 0; i < frames; i++, s += channels) {
+            double l = (double)s[0], r = (double)s[right_offset];
+            left += l * l;
+            right += r * r;
+        }
+        double scale2 = meter->scale * meter->scale;
+        *sum_left += left * scale2;
+        *sum_right += right * scale2;
+        return;
+    }
+    case FAST_S32: {
+        const int32_t *s = (const int32_t *)(const void *)p;
+        for (size_t i = 0; i < frames; i++, s += channels) {
+            double l = (double)s[0], r = (double)s[right_offset];
+            left += l * l;
+            right += r * r;
+        }
+        double scale2 = meter->scale * meter->scale;
+        *sum_left += left * scale2;
+        *sum_right += right * scale2;
+        return;
+    }
+    case FAST_F32: {
+        const float *s = (const float *)(const void *)p;
+        for (size_t i = 0; i < frames; i++, s += channels) {
+            double l = (double)s[0], r = (double)s[right_offset];
+            left += l * l;
+            right += r * r;
+        }
+        *sum_left += left;
+        *sum_right += right;
+        return;
+    }
+    case FAST_NONE:
+    default:
+        break;
+    }
+    size_t frame_bytes = (size_t)meter->bytes_per_sample * channels;
+    for (size_t i = 0; i < frames; i++, p += frame_bytes) {
+        double l = sample_at(meter, p);
+        double r = channels >= 2 ? sample_at(meter, p + meter->bytes_per_sample) : l;
+        left += l * l;
+        right += r * r;
+    }
+    *sum_left += left;
+    *sum_right += right;
+}
+
 void bp_level_meter_measure(bp_level_meter *meter, const void *samples, size_t frames, int64_t start_frame) {
     if (meter == NULL || samples == NULL || frames == 0 || start_frame < 0) {
         return;
@@ -158,15 +246,17 @@ void bp_level_meter_measure(bp_level_meter *meter, const void *samples, size_t f
     }
     const uint8_t *p = samples;
     size_t frame_bytes = (size_t)meter->bytes_per_sample * meter->channels;
-    bool stereo = meter->channels >= 2;
-    for (size_t i = 0; i < frames; i++) {
-        double left = sample_at(meter, p);
-        double right = stereo ? sample_at(meter, p + meter->bytes_per_sample) : left;
-        meter->sum_left += left * left;
-        meter->sum_right += right * right;
-        p += frame_bytes;
-        meter->block_filled += 1;
-        if ((start_frame + (int64_t)i + 1) % meter->block_frames == 0) {
+    size_t done = 0;
+    // Block by block: a tight loop up to each block's end, then the block is stored
+    while (done < frames) {
+        int64_t position = start_frame + (int64_t)done;
+        size_t to_block_end = meter->block_frames - (size_t)(position % meter->block_frames);
+        size_t count = frames - done < to_block_end ? frames - done : to_block_end;
+        accumulate(meter, p, count, &meter->sum_left, &meter->sum_right);
+        p += count * frame_bytes;
+        done += count;
+        meter->block_filled += (uint32_t)count;
+        if ((position + (int64_t)count) % meter->block_frames == 0) {
             store_block(meter);
             meter->block += 1;
             meter->block_filled = 0;

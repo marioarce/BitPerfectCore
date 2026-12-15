@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Less energy while playing (December 2026)
+
+On the 2012 Mac, macOS listed Perfecta under "Using Significant Energy": about 110 wake-ups a second while playing, most of them the decoder's.
+
+#### Changed
+- The decoder thread fills its buffer up, then sleeps until the output has played it down to half (`StreamDecoder.refillBelow`, at most `longestSleep` = 0.5 s at a time), instead of waking every 10 ms to decode the few milliseconds just played. About 100 wake-ups a second become a few, and the buffer always holds at least half its length
+- The channel levels are measured with a tight loop for 16 and 32-bit integer and 32-bit float samples, instead of one sample at a time (about 8 times faster, the same levels). Other layouts are read as before
+
 ### Choosing the output (December 2026)
 
 #### Added
