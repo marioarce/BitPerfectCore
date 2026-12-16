@@ -45,7 +45,7 @@
 /// # Logging
 ///
 /// BitPerfectCore uses Apple's unified logging (`os_log`, available on macOS 10.15) with
-/// subsystem `com.bitperfect.core`.
+/// subsystem `com.perfecta-labs.bitperfectcore`.
 /// Filter logs in Console.app by subsystem or by category (engine, renderer, device, etc.).
 
 /// Library version information.

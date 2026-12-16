@@ -61,7 +61,7 @@ How BitPerfectCore plays a file, as the code does it today. The public types are
 | `PlaybackSettings` | `Core/` | Compatible mode and the maximum rate for digital outputs. |
 | `FormatDetector`, `FLACDecoder`, `ALACDecoder`, `PCMDecoder` | `Decoder/` | Detect the format and read metadata. Playback itself reads through `ExtAudioFile`. |
 | `PlaylistManager`, `Playlist`, `Track` | `Playlist/` | In-memory queue with next/previous, repeat and shuffle. Not wired to the engine: the app decides the next track and calls `setNextTrack(url:)`. |
-| `Log` | `Core/` | `os_log` categories under the subsystem `com.bitperfect.core`. |
+| `Log` | `Core/` | `os_log` categories under the subsystem `com.perfecta-labs.bitperfectcore`. |
 
 ## Playing a file
 
@@ -132,7 +132,7 @@ The status is evaluated again when the device changes under the track (rate, hog
 
 ## Logging
 
-`Log` wraps `os_log` (available on macOS 10.15) with categories such as `engine`, `renderer`, `device` and `decoder` under the subsystem `com.bitperfect.core`. Nothing is logged from the render callback.
+`Log` wraps `os_log` (available on macOS 10.15) with categories such as `engine`, `renderer`, `device` and `decoder` under the subsystem `com.perfecta-labs.bitperfectcore`. Nothing is logged from the render callback.
 
 ## Tests
 

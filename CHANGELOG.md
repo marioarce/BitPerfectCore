@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Perfecta Labs identifiers (December 2026)
+
+#### Changed
+- The unified log subsystem is `com.perfecta-labs.bitperfectcore` (was `com.bitperfect.core`), and the saved playback settings use the key `com.perfecta-labs.bitperfectcore.playbackSettings`. Settings saved under the old key are not read again
+
 ### Less energy while playing (December 2026)
 
 On the 2012 Mac, macOS listed Perfecta under "Using Significant Energy": about 110 wake-ups a second while playing, most of them the decoder's.

@@ -44,7 +44,7 @@ public class PlaybackSettingsManager {
     // MARK: - Properties
     
     private let userDefaults = UserDefaults.standard
-    private let settingsKey = "com.bitperfectcore.playbackSettings"
+    private let settingsKey = "com.perfecta-labs.bitperfectcore.playbackSettings"
     
     /// Current playback settings
     public var settings: PlaybackSettings {

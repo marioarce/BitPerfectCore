@@ -22,11 +22,11 @@ import os
 /// - **error**: Failures that affect functionality
 ///
 /// Consumers can view logs using Console.app with the subsystem filter
-/// `com.bitperfect.core`.
+/// `com.perfecta-labs.bitperfectcore`.
 public enum Log {
 
     /// Subsystem identifier for all BitPerfectCore logs.
-    private static let subsystem = "com.bitperfect.core"
+    private static let subsystem = "com.perfecta-labs.bitperfectcore"
 
     /// Logs related to the playback engine and orchestration.
     public static let engine = LogCategory(subsystem: subsystem, category: "engine")
