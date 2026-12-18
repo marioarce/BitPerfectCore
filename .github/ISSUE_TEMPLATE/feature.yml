@@ -1,0 +1,47 @@
+# Synced from Perfecta-docs (ai/agents-tooling/github). Edit it there, then run ai/agents-tooling/scripts/sync.sh.
+name: Feature request
+description: New behavior, or a change to existing behavior.
+title: "[FEATURE] "
+labels: ["feature", "status:triage"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What the user cannot do today, or what gets in their way. Include a real example.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: What the user would see or do. The architect may propose another way in the analysis.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance Criteria
+      description: Checks that prove the feature works.
+      placeholder: |
+        - [ ]
+        - [ ]
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Scope
+      options:
+        - label: Changes the user interface (needs:ux)
+        - label: Touches more than one repo
+        - label: Touches audio, playback, Perfecta Remote, the Keychain, energy or the 2012 Mac (risk:high)
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional Context
+      description: Screenshots, mockups, related issues and docs.
