@@ -43,38 +43,42 @@ swift test
 
 ## Development Workflow
 
+Every change follows the shared workflow in [.github/WORKFLOW.md](.github/WORKFLOW.md): an issue first, an analysis before code, a peer review, and a merge by the owner.
+
 ### Branch Strategy
 
 - `main` - Stable, production-ready code
-- `develop` - Integration branch for features
-- `feature/*` - Feature development branches
-- `bugfix/*` - Bug fix branches
-- `hotfix/*` - Critical fixes for production
+- `development` - Integration branch: every pull request goes here
+- `<type>/<short-description>` - Work branches, named with the commit type: `feature/…`, `fix/…`, `perf/…`, `docs/…`, `chore/…` (see [.github/COMMIT_GUIDELINES.md](.github/COMMIT_GUIDELINES.md#branches))
 
 ### Workflow Steps
 
-1. **Create a branch:**
+1. **Create a branch from an up-to-date `development`:**
 ```bash
+git checkout development
+git pull --ff-only
 git checkout -b feature/your-feature-name
 ```
 
 2. **Make your changes:**
 - Write clean, documented code
-- Follow Swift style guidelines
+- Follow [.github/CODING_STANDARDS.md](.github/CODING_STANDARDS.md)
 - Add tests for new functionality
 
-3. **Commit your changes:**
+3. **Commit your changes**, file by file or by group of files with the same purpose (no bulk commits):
 ```bash
-git add .
-git commit -m "feat: add your feature description"
+git add Sources/BitPerfectCore/Decoder/YourFile.swift
+git commit -m "feat(decoder): add your feature description"
 ```
 
-4. **Push and create PR:**
+4. **Push and create a PR to `development`:**
 ```bash
-git push origin feature/your-feature-name
+git push -u origin feature/your-feature-name
 ```
 
 ## Coding Standards
+
+The shared standards in [.github/CODING_STANDARDS.md](.github/CODING_STANDARDS.md) apply first. The notes below add what is specific to BitPerfectCore.
 
 ### Swift Style Guide
 
@@ -186,7 +190,7 @@ swift test --enable-code-coverage
 
 ## Commit Message Format
 
-We use [Conventional Commits](https://www.conventionalcommits.org/) format:
+We use [Conventional Commits](https://www.conventionalcommits.org/) format. The full rules, including commit size and the `Refs` footer, are in [.github/COMMIT_GUIDELINES.md](.github/COMMIT_GUIDELINES.md).
 
 ```
 <type>(<scope>): <subject>
@@ -200,12 +204,14 @@ We use [Conventional Commits](https://www.conventionalcommits.org/) format:
 
 - `feat:` - New feature
 - `fix:` - Bug fix
-- `docs:` - Documentation changes
-- `style:` - Code style changes (formatting, etc.)
-- `refactor:` - Code refactoring
 - `perf:` - Performance improvements
+- `refactor:` - Code refactoring
 - `test:` - Test additions or changes
-- `chore:` - Build process or auxiliary tool changes
+- `docs:` - Documentation changes
+- `build:` - Package and build settings
+- `ci:` - CI workflows
+- `chore:` - Anything else that does not change the product
+- `style:` - Code style changes (formatting, etc.)
 
 ### Examples
 
@@ -215,7 +221,7 @@ feat(decoder): add FLAC decoder implementation
 Implement FLAC decoder using libFLAC for lossless audio playback.
 Includes support for all FLAC bit depths and sample rates.
 
-Closes #42
+Refs #42
 ```
 
 ```
@@ -239,34 +245,15 @@ cause buffer underruns and audio glitches.
 
 ### PR Template
 
-```markdown
-## Description
-Brief description of changes
-
-## Type of Change
-- [ ] Bug fix
-- [ ] New feature
-- [ ] Breaking change
-- [ ] Documentation update
-
-## Testing
-Describe testing performed
-
-## Checklist
-- [ ] Code follows style guidelines
-- [ ] Self-review completed
-- [ ] Documentation updated
-- [ ] Tests added/updated
-- [ ] All tests pass
-```
+Pull requests use the shared template in [.github/pull_request_template.md](.github/pull_request_template.md), which GitHub fills in when a pull request is opened.
 
 ### Review Process
 
-1. Submit PR with clear description
+1. Submit PR to `development` with the template filled in
 2. Automated tests run
-3. Code review by maintainer
-4. Address feedback
-5. Approval and merge
+3. Peer review: findings and a verdict on the PR
+4. Address feedback, with a reply to every comment
+5. Approval, then the owner merges
 
 ## Areas for Contribution
 
