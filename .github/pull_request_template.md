@@ -1,71 +1,48 @@
-# Pull Request
+<!-- Synced from Perfecta-docs (ai/agents-tooling/github). Edit it there, then run ai/agents-tooling/scripts/sync.sh. -->
+<!-- Title: a Conventional Commit subject, for example "fix(remote): less CPU when an iPhone reconnects". -->
 
-## Description
+## <Short title of the change>
 
-Brief description of the changes in this PR.
+Fixes #<issue>. <!-- Or "Refs marioarce/<repo>#<issue>" when the issue lives in another repo. -->
 
-## Type of Change
+Goes with: <!-- the other pull requests for the same issue, or "None". -->
 
-- [ ] Bug fix (non-breaking change which fixes an issue)
-- [ ] New feature (non-breaking change which adds functionality)
-- [ ] Breaking change (fix or feature that would cause existing functionality to not work as expected)
-- [ ] Documentation update
-- [ ] Performance improvement
-- [ ] Code refactoring
-- [ ] Test improvements
+<!-- What the user saw, the cause, and what this pull request changes, in a few sentences. Link the analysis on the issue. -->
 
-## Related Issues
+### Changes
+- **<Area>** (`<File or Type>`): <what changes, for the user or the caller>.
+-
 
-Closes #(issue number)
+### Tests
+| Command | Result |
+|---|---|
+| `<build command>` | ✅ |
+| `<test command>` | ✅ <passed>/<total> |
 
-## Changes Made
+- New tests: <what they cover>. <!-- For a bug: "Fails on the old code with …" -->
+- Not covered by unit tests, left to the device tests: <cases, or "None">.
 
-- Change 1
-- Change 2
-- Change 3
+### Device tests
+<!-- Cases from Perfecta-docs testing/HARDWARE_TEST_PLAN.md or DESK_TEST_PLAN.md, the devices, and the results when known. "Not needed" only without risk:high. -->
+- [ ] <Case ID>: <what to check> (<device>)
 
-## Testing Performed
+### Docs
+- Perfecta-docs: <docs changed, or "None">
+- Description: Perfecta-docs `pull-requests/<prefix>-<topic>.md`
+- Changelog: <entry added, or why not>
 
-Describe the testing you've done:
+### Merge order
+<!-- When there is more than one pull request. -->
+1.
 
-- [ ] Unit tests added/updated
-- [ ] Integration tests added/updated
-- [ ] Manual testing performed
-- [ ] Performance testing (if applicable)
+### Checklist
+- [ ] The acceptance criteria on the issue are met
+- [ ] The build and the tests pass, with no new warnings
+- [ ] `.github/CODING_STANDARDS.md` followed, and self-review done
+- [ ] `.github/COMMIT_GUIDELINES.md` followed: no bulk commits
+- [ ] Works on the minimum OS (macOS 10.15 / iOS 17)
+- [ ] Docs, changelog and the pull request description in Perfecta-docs updated
+- [ ] UI changes: screenshots below, checked against the UX decisions, VoiceOver checked
 
-**Test Results:**
-```
-Paste test output here
-```
-
-## Performance Impact
-
-- [ ] No performance impact
-- [ ] Performance improved
-- [ ] Performance degraded (explain why acceptable)
-
-## Documentation
-
-- [ ] Code comments added/updated
-- [ ] README updated (if needed)
-- [ ] CHANGELOG updated
-- [ ] API documentation updated (if applicable)
-
-## Checklist
-
-- [ ] My code follows the project's style guidelines
-- [ ] I have performed a self-review of my code
-- [ ] I have commented my code, particularly in hard-to-understand areas
-- [ ] I have made corresponding changes to the documentation
-- [ ] My changes generate no new warnings
-- [ ] I have added tests that prove my fix is effective or that my feature works
-- [ ] New and existing unit tests pass locally with my changes
-- [ ] Any dependent changes have been merged and published
-
-## Screenshots (if applicable)
-
-Add screenshots or recordings to help explain your changes.
-
-## Additional Notes
-
-Any additional information that reviewers should know.
+### Screenshots
+<!-- UI changes only: before and after. -->
