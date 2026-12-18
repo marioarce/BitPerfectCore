@@ -1,5 +1,5 @@
 <!-- Synced from Perfecta-docs (ai/agents-tooling/github). Edit it there, then run ai/agents-tooling/scripts/sync.sh. -->
-<!-- Title: a Conventional Commit subject, for example "fix(remote): less CPU when an iPhone reconnects". -->
+<!-- Title: "<type>(<scope>): <what changes>", for example "fix(remote): less CPU when an iPhone reconnects". Docs: "docs: <topic> (<what is inside>)". See CONSISTENCY_GUIDELINES.md. -->
 
 ## <Short title of the change>
 

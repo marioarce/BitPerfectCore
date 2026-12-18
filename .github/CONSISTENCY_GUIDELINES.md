@@ -44,7 +44,10 @@ Never link to chat sessions, assistants or tools.
 
 ## Pull requests
 
-- **Title**: a Conventional Commit subject for the whole change: `fix(remote): less CPU when an iPhone reconnects`.
+- **Title**: `<type>(<scope>): <what changes>`, with the commit types and scopes of [COMMIT_GUIDELINES.md](COMMIT_GUIDELINES.md#message). The text after the colon says what changes for the user or the caller, in lowercase and with no period. Unlike a commit subject, it may be a short phrase rather than a command.
+  - Each title says what that pull request changes in its own repo, so the pull requests of one issue usually have different titles: `fix(remote): less CPU when an iPhone reconnects` (Perfecta#34) and `fix(transport): release every connection that ends` (PerfectaRemoteKit#2).
+  - The same change made in several repos uses the same title, with no scope: `build: move to the Perfecta Labs bundle ID`.
+  - Docs pull requests: `docs: <topic> (<what is inside>)`, for example `docs: box-set notes on one line (library spec, DT20, PR description)`.
 - **Body**: the pull request template, all filled. The same text goes to Perfecta-docs `pull-requests/<prefix>-<topic>.md`, and the two are kept in step.
 - **One pull request per repo per issue**, all on the same branch name. Each one lists the pull requests it goes with and the merge order.
 - **Small**: aim for less than about 500 changed lines. Larger work is split into several issues (each with its own branch and pull requests), not into several pull requests for one issue in the same repo.

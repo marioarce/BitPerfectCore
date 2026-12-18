@@ -39,7 +39,7 @@ gh pr create -R marioarce/<repo> \
 ```
 
 - The base is `development` for code repos and `main` for docs repos.
-- The title is a Conventional Commit subject for the whole change.
+- The title follows [CONSISTENCY_GUIDELINES.md](../../CONSISTENCY_GUIDELINES.md#pull-requests): `<type>(<scope>): <what changes in this repo>`, or `docs: <topic> (<what is inside>)` for a docs repo. Check the recent titles first: `gh pr list -R marioarce/<repo> --state closed --limit 10`.
 - When every pull request is open, update each `Goes with:` line with the full references: `gh pr edit <n> -R marioarce/<repo> --body-file …`. Update the Perfecta-docs description files to match.
 
 ## 4. Summarize
