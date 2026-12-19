@@ -100,7 +100,7 @@ Refs #<issue>
 
 ## Identity
 
-- Commit as `marioarce`. Before the first commit in a repo, check `git config user.name` and `git config user.email`.
+- Commit as `marioarce`. Before the first commit in a repo, check `git config user.name` and `git config user.email`. In perfecta-ai, the email is the owner's GitHub no-reply address ([REPOSITORIES.md](REPOSITORIES.md#public-repo-perfecta-ai)).
 - Push through the `github-personal` SSH host (`git remote -v` shows `git@github-personal:marioarce/<repo>.git`).
 
 ## Never
