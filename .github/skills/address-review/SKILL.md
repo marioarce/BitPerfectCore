@@ -42,9 +42,11 @@ gh api repos/marioarce/<repo>/pulls/<pr>/comments/<first comment id>/replies -f 
 
 Reply to summary comments and reopens with an issue comment on the pull request that answers each point.
 
+In perfecta-ai, every reply is public: `Done in abc1234.` and one line in public words. Anything that needs private detail goes in the summary on the issue ([REPOSITORIES.md](../../REPOSITORIES.md#public-repo-perfecta-ai)).
+
 ## 4. Summarize
 
-Post `## Review addressed, round <n>` on each pull request and on the issue:
+Post `## Review addressed, round <n>` on each pull request and on the issue (for perfecta-ai, on the issue only):
 
 ```markdown
 ## Review addressed, round 1

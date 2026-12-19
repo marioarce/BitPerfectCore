@@ -61,6 +61,8 @@ gh issue view <n> -R marioarce/<repo> --json labels -q '.labels[].name'   # the 
 gh issue edit <n> -R marioarce/<repo> --add-label reopened,status:changes-requested --remove-label <current status label>
 ```
 
+For a perfecta-ai pull request, the reopen on the pull request is public: only the heading and the case in public words. The steps, devices, builds and evidence go in a comment on the issue ([REPOSITORIES.md](../../REPOSITORIES.md#public-repo-perfecta-ai)).
+
 **New issue**: use the skill `triage-issue`, with "Found while testing #<n>" in the additional context. Comment on the current issue with the link.
 
 ## 4. Keep the test plans current

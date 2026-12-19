@@ -10,6 +10,8 @@ description: Create a GitHub issue in a Perfecta ecosystem repo from a request, 
 
 The repo where the user sees the problem: Perfecta for the Mac player, PerfectaRemote for the iPhone app, and so on ([REPOSITORIES.md](../../REPOSITORIES.md)). When the cause is probably in a package, the issue still goes where the user sees it, and the other repos are listed in it.
 
+Never file work in perfecta-ai. Its work is tracked in Perfecta-docs (or in PerfectaCLI), and its own issues are outside reports, triaged there in public words ([REPOSITORIES.md](../../REPOSITORIES.md#public-repo-perfecta-ai)).
+
 ## 2. Look for duplicates
 
 ```bash

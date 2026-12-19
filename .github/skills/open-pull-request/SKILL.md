@@ -23,6 +23,8 @@ Fill in `.github/pull_request_template.md`, with every section and nothing left 
 - `### Changes`: bullets that start with the **area** and the `File` or `Type`, and say what changes for the user or the caller. Name the constants and their values.
 - `### Tests`: the commands and results, the new tests (for a bug: "fails on the old code with …"), and what is left to the device tests.
 
+For perfecta-ai, the title, the body and the description file are public: write them in public words, and keep the test commands and device details for the summary on the issue ([REPOSITORIES.md](../../REPOSITORIES.md#public-repo-perfecta-ai)).
+
 Save the same text as the description file in Perfecta-docs: `pull-requests/<prefix>-<topic>.md` (prefixes are in [REPOSITORIES.md](../../REPOSITORIES.md#where-things-live)). Commit it on the issue's branch in Perfecta-docs: `docs(pull-requests): add the <topic> description`.
 
 ## 3. Open them
