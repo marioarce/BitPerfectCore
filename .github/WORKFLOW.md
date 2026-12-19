@@ -155,7 +155,7 @@ TestFlight feedback and bugs found in daily use enter at stage 0, like any other
 - Device test results name the commits they tested. When commits were added after the tests (review fixes, for example), QA says whether the tests must run again, and why or why not.
 - **Only the owner merges.** Agents never merge, never approve their own pull requests, and never push to `development` or `main`.
 - After the merge, the PM / Lead closes the issue with a short comment (what shipped, and in which pull requests). Merged branches are deleted when the owner asks.
-- Pull requests target `development`, which is not the default branch, so `Fixes #N` does not close the issue on its own.
+- A pull request to `development` does not close its issue on its own, because `development` is not the default branch. PerfectaCLI and perfecta-ai are the exception: `development` is their default branch, so their pull requests write `Refs #N`, never `Fixes #N` ([REPOSITORIES.md](REPOSITORIES.md#repos)). Either way, the PM / Lead closes the issue with `## Done`.
 
 ## Loop limits
 

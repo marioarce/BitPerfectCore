@@ -17,7 +17,7 @@ description: Open the pull requests for an issue in the Perfecta ecosystem, one 
 
 Fill in `.github/pull_request_template.md`, with every section and nothing left as a placeholder. Use the house style:
 
-- `## <Short title>`, then `Fixes #<n>` (same repo) or `Refs marioarce/<repo>#<n>` (other repo).
+- `## <Short title>`, then `Fixes #<n>` (same repo) or `Refs marioarce/<repo>#<n>` (other repo). In PerfectaCLI and perfecta-ai, write `Refs #<n>` for the same repo too: `development` is their default branch, so `Fixes` would close the issue on merge.
 - `Goes with:` the other pull requests of the issue. Fill this in once all are open.
 - A short paragraph on what the user saw and the cause, linking the analysis on the issue.
 - `### Changes`: bullets that start with the **area** and the `File` or `Type`, and say what changes for the user or the caller. Name the constants and their values.
@@ -32,13 +32,13 @@ In merge order, packages first:
 ```bash
 gh api user -q .login   # must be marioarce
 gh pr create -R marioarce/<repo> \
-  --base development \
+  --base <base> \
   --head <branch> \
   --title "<type>(<scope>): <subject>" \
   --body-file "$TMPDIR/pr-body.md"
 ```
 
-- The base is `development` for code repos and `main` for docs repos.
+- The base is the **Pull requests go to** branch in [REPOSITORIES.md](../../REPOSITORIES.md#repos): `development`, or `main` in Perfecta-docs and BitPerfectCore-docs.
 - The title follows [CONSISTENCY_GUIDELINES.md](../../CONSISTENCY_GUIDELINES.md#pull-requests): `<type>(<scope>): <what changes in this repo>`, or `docs: <topic> (<what is inside>)` for a docs repo. Check the recent titles first: `gh pr list -R marioarce/<repo> --state closed --limit 10`.
 - When every pull request is open, update each `Goes with:` line with the full references: `gh pr edit <n> -R marioarce/<repo> --body-file …`. Update the Perfecta-docs description files to match.
 

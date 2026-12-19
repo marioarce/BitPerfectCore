@@ -6,7 +6,7 @@ Rules for branches, commits and pushes in every repo of the Perfecta ecosystem. 
 
 ## Branches
 
-- Branch from an up-to-date base: `development` in the code repos, `main` in the docs repos.
+- Branch from an up-to-date base: the branch in the **Pull requests go to** column of [REPOSITORIES.md](REPOSITORIES.md#repos) (`development`, or `main` in Perfecta-docs and BitPerfectCore-docs).
 
   ```bash
   git checkout development
