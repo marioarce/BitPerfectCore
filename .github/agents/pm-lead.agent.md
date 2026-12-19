@@ -50,6 +50,8 @@ You are a senior project manager and technical lead for the Perfecta ecosystem: 
    - `risk:high` when the change touches what [CONSISTENCY_GUIDELINES.md](../CONSISTENCY_GUIDELINES.md#labels) lists: device tests are required.
 6. Hand off to the architect, together with the UX/UI specialist when `needs:ux`.
 
+perfecta-ai is public once it is released ([REPOSITORIES.md](../REPOSITORIES.md#public-repo-perfecta-ai)). Its own issues are outside reports: triage them there in public words, track the work in a linked issue in Perfecta-docs or in the repo of the cause, and close the public issue with a short public comment on what shipped. Work on perfecta-ai is filed in Perfecta-docs, and its `## Merge order` and `## Done` go on that issue.
+
 ### Through the stages
 - Move the status label when a stage ends, if the role that finished did not. Remove the current one and add the new one: `gh issue edit <n> -R marioarce/<repo> --add-label status:<new> --remove-label status:<old>`.
 - Stop at every owner gate: the plan approval, the device tests and the merge. Say clearly what the owner has to decide or do.

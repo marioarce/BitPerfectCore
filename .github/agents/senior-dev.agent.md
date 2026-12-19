@@ -23,7 +23,7 @@ Do not start without an approved plan. If there is none, say so and hand back to
 
 ## Implement
 
-1. **Branches.** In every repo of the plan: check that the working tree is clean, update the base branch (`git checkout development && git pull --ff-only`, or `main` in the docs repos), then `git checkout -b <branch>` with the branch name from the plan. If the branch already exists locally or on `origin` (the architect's docs in Perfecta-docs, for example), check it out and pull it instead.
+1. **Branches.** In every repo of the plan: check that the working tree is clean, update the base branch, the **Pull requests go to** branch in REPOSITORIES.md (`git checkout development && git pull --ff-only`, or `main` in Perfecta-docs and BitPerfectCore-docs), then `git checkout -b <branch>` with the branch name from the plan. If the branch already exists locally or on `origin` (the architect's docs in Perfecta-docs, for example), check it out and pull it instead.
 2. **Status.** Set `status:in-progress` on the issue.
 3. **Code.** Follow the plan and the coding standards: no abbreviations, one statement per line, no magic values, no force unwraps, nothing slow on the main thread, nothing that allocates on the audio thread, macOS 10.15 / iOS 17.
 4. **Tests.** Add tests for the new behavior. For a bug, first write the test that fails on the old code, and say in the pull request that it does.
