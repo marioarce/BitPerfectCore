@@ -115,7 +115,7 @@ The same labels in every repo, created by `ai/agents-tooling/scripts/create-labe
 
 ## Names across the ecosystem
 
-- Product names, always written the same: **Perfecta**, **Perfecta Remote**, **BitPerfectCore**, **PerfectaRemoteKit**, **RoomTone** (the app; the repo is `roomtone`).
+- Product names, always written the same: **Perfecta**, **Perfecta Remote**, **BitPerfectCore**, **PerfectaRemoteKit**, **RoomTone** (the app; the repo is `roomtone`), **Perfecta AI** (the agent features), `perfecta` (the command; the repo is `PerfectaCLI`) and `perfecta-ai` (the repo).
 - The same feature has the same name in the code, the UI, the docs, the issues and the changelog. When a name changes, it changes everywhere in the same set of pull requests.
 
 ## Keeping it consistent over time
