@@ -3,7 +3,7 @@
 
 ## <Short title of the change>
 
-Fixes #<issue>. <!-- Or "Refs marioarce/<repo>#<issue>" when the issue lives in another repo. In PerfectaCLI, "Refs #<issue>": "Fixes" would close the issue on merge. -->
+Refs #<issue>. <!-- Or "Refs marioarce/<repo>#<issue>" when the issue lives in another repo. Never "Fixes": the PM / Lead closes the issue with "## Done". -->
 
 Goes with: <!-- the other pull requests for the same issue, or "None". -->
 

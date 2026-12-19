@@ -17,7 +17,7 @@ description: Open the pull requests for an issue in the Perfecta ecosystem, one 
 
 Fill in `.github/pull_request_template.md`, with every section and nothing left as a placeholder. Use the house style:
 
-- `## <Short title>`, then `Fixes #<n>` (same repo) or `Refs marioarce/<repo>#<n>` (other repo). In PerfectaCLI and perfecta-ai, write `Refs #<n>` for the same repo too: `development` is their default branch, so `Fixes` would close the issue on merge.
+- `## <Short title>`, then `Refs #<n>` (same repo) or `Refs marioarce/<repo>#<n>` (other repo). Never `Fixes`: in a repo whose pull requests go to the default branch, it would close the issue on merge, and the PM / Lead closes every issue with `## Done` ([REPOSITORIES.md](../../REPOSITORIES.md#repos)).
 - `Goes with:` the other pull requests of the issue. Fill this in once all are open.
 - A short paragraph on what the user saw and the cause, linking the analysis on the issue.
 - `### Changes`: bullets that start with the **area** and the `File` or `Type`, and say what changes for the user or the caller. Name the constants and their values.

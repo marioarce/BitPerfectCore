@@ -39,7 +39,7 @@ An agent working in one repo reads the others through `../<repo>`.
 
 `main` is the default branch of every repo except PerfectaCLI and perfecta-ai, whose default branch is `development` (owner decision, marioarce/Perfecta#38). In the code repos and in those two, `main` gets only release merges from `development`, with the version tags.
 
-A pull request to the default branch closes the issues it names with `Fixes`. So in PerfectaCLI and perfecta-ai, pull requests write `Refs #<n>`, never `Fixes #<n>`, and the PM / Lead closes the issue with `## Done`, as in every other repo.
+Pull requests in every repo write `Refs #<n>` (or `Refs marioarce/<repo>#<n>`), never `Fixes #<n>`. A pull request to the default branch (`main` in Perfecta-docs and BitPerfectCore-docs, `development` in PerfectaCLI and perfecta-ai) would close the issue on merge with `Fixes`, before the other pull requests of the issue are merged and before `## Done`. The PM / Lead closes every issue with `## Done` (PM / Lead decision, 2026-12-18, owner to confirm at the merge).
 
 ## Build and test
 
