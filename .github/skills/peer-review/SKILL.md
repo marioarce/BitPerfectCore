@@ -78,6 +78,7 @@ When something cannot run here (a password prompt, a real device), say so and le
 **perfecta-ai** becomes public, so its pull requests also get the public check ([REPOSITORIES.md](../../REPOSITORIES.md#public-repo-perfecta-ai)):
 
 - Run `ai/agents-tooling/scripts/sync.sh --check perfecta-ai` from the Perfecta-docs worktree, with `PERFECTA_PARENT_DIRECTORY="$review"`. It needs GitHub.
+- Open every binary file the pull request adds or changes (images, PDFs, archives), and check what it shows and its metadata (EXIF and other image data, PDF properties, the names inside an archive). Each one must have its blob ID in `ai/agents-tooling/scripts/public-binaries.txt` on the Perfecta-docs branch, added by the developer after the same check. The public check fails on any binary that is not listed.
 - Read the pull request title, the body and every comment against the same rule.
 - Write the inline comments and the verdict on the pull request in public words. A finding that needs private detail (a Perfecta file and line, a machine, a device test) is written in full in the summary on the issue. The inline comment says what to change in public words, and names the finding by its ID.
 - Add `**Public check:** passed` or `**Public check:** failed (<what>)` to the verdict block.
