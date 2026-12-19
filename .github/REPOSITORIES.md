@@ -15,8 +15,10 @@ All repos are cloned side by side in one parent folder. Several Xcode projects u
 ├── BitPerfectCore/        Swift package: bit-perfect audio engine
 ├── PerfectaRemoteKit/     Swift package: Perfecta Remote protocol and transport
 ├── roomtone/              macOS ambient visualizer
+├── PerfectaCLI/           Swift package: the `perfecta` command and agent connector
 ├── Perfecta-docs/         specs, analyses, test plans, pull request descriptions
-└── BitPerfectCore-docs/   BitPerfectCore internal notes and marketing drafts
+├── BitPerfectCore-docs/   BitPerfectCore internal notes and marketing drafts
+└── perfecta-ai/           Perfecta AI Skills, tool reference, guides and releases (public from v1)
 ```
 
 An agent working in one repo reads the others through `../<repo>`.
@@ -30,10 +32,14 @@ An agent working in one repo reads the others through `../<repo>`.
 | [BitPerfectCore](https://github.com/marioarce/BitPerfectCore) | Swift package and CLI | Swift 5.9, Core Audio | macOS 10.15 | `development` | |
 | [PerfectaRemoteKit](https://github.com/marioarce/PerfectaRemoteKit) | Swift package | Swift 5.9, Network.framework | macOS 10.15, iOS 17 | `development` | |
 | [roomtone](https://github.com/marioarce/roomtone) | macOS app | Swift, AppKit and Core Animation (no SwiftUI) | macOS 10.15 | `development` | |
+| [PerfectaCLI](https://github.com/marioarce/PerfectaCLI) | Swift package and command-line tool | Swift 5.9 | macOS 10.15 | `development` | PerfectaRemoteKit (`../PerfectaRemoteKit`) |
 | [Perfecta-docs](https://github.com/marioarce/Perfecta-docs) | Docs | Markdown | | `main` | |
 | [BitPerfectCore-docs](https://github.com/marioarce/BitPerfectCore-docs) | Docs | Markdown | | `main` | |
+| [perfecta-ai](https://github.com/marioarce/perfecta-ai) | Docs and Skills | Markdown | | `development` | |
 
-`main` is the default branch of every repo. In the code repos, `main` gets only release merges from `development`.
+`main` is the default branch of every repo except PerfectaCLI and perfecta-ai, whose default branch is `development` (owner decision, marioarce/Perfecta#38). In the code repos and in those two, `main` gets only release merges from `development`, with the version tags.
+
+A pull request to the default branch closes the issues it names with `Fixes`. So in PerfectaCLI and perfecta-ai, pull requests write `Refs #<n>`, never `Fixes #<n>`, and the PM / Lead closes the issue with `## Done`, as in every other repo.
 
 ## Build and test
 
@@ -46,7 +52,9 @@ Run the commands from the repo root. A pull request states the commands it ran a
 | BitPerfectCore | `swift build` | `swift test` | Quit Perfecta first: it holds the audio output in exclusive mode |
 | PerfectaRemoteKit | `swift build` | `swift test` | |
 | roomtone | `xcodebuild -project src/macOS/RoomTone.xcodeproj -scheme RoomTone -destination 'platform=macOS' build` | `xcodebuild test -project src/macOS/RoomTone.xcodeproj -scheme RoomTone -destination 'platform=macOS'` | |
+| PerfectaCLI | `swift build` | `swift test` | No package yet: the first one comes with the first feature. Builds PerfectaRemoteKit from the sibling folder, so check out the same branch there when a change spans both. Runs on macOS 10.15 (the 2012 Mac) |
 | Perfecta-docs, BitPerfectCore-docs | | | No build. Check the links and the facts against the code |
+| perfecta-ai | | | No build. Check the links, and check the tool reference against Perfecta-docs `perfecta-ai/TOOLS.md` |
 
 When a test needs something the session cannot give (a password prompt, a real device, the audio hardware), say so in the pull request and leave the case to the owner's device tests.
 
@@ -61,8 +69,8 @@ When a test needs something the session cannot give (a password prompt, a real d
 Merge the packages before the apps that use them, and the docs last:
 
 1. **BitPerfectCore** and **PerfectaRemoteKit** (packages)
-2. **Perfecta**, **PerfectaRemote** and **roomtone** (apps)
-3. **Perfecta-docs** and **BitPerfectCore-docs**
+2. **Perfecta**, **PerfectaRemote**, **roomtone** and **PerfectaCLI** (apps and the command-line tool)
+3. **perfecta-ai**, **Perfecta-docs** and **BitPerfectCore-docs** (docs)
 
 When two pull requests in the same step depend on each other, the analysis says which goes first. The PM / Lead posts the final order on the issue before the owner merges.
 
@@ -71,7 +79,7 @@ When two pull requests in the same step depend on each other, the analysis says 
 | What | Where |
 |---|---|
 | Specs, designs, analyses | Perfecta-docs, in the folder for the area (`music-library/`, `performance/`, `iPhone-companion-app/`…) |
-| Pull request descriptions | Perfecta-docs `pull-requests/<prefix>-<topic>.md`, prefixes `perfecta-`, `perfecta-remote-`, `bpc-`, `remotekit-`, `roomtone-` |
+| Pull request descriptions | Perfecta-docs `pull-requests/<prefix>-<topic>.md`, prefixes `perfecta-`, `perfecta-remote-`, `bpc-`, `remotekit-`, `roomtone-`, `cli-` (PerfectaCLI), `ai-` (perfecta-ai) |
 | Desk and hardware test plans | Perfecta-docs `testing/` |
 | Release and TestFlight | Perfecta-docs `release/` |
 | Changelog | `CHANGELOG.md` in each code repo (Perfecta: `docs/CHANGELOG.md`) |
